@@ -550,9 +550,10 @@ class TestExecutePipelineCallback:
         assert (params["input_dir"], params["output_dir"], params["work_dir"]) == ("/in", "/out", "/work")
         assert params["config_dir"] == "/cfg"
         assert (params["prep"], params["mriqc"]) == ("unzip_recon", "all")
-        assert params["intermed"] == ("volume,bfc",)
-        assert (params["bids_prep"], params["bids_post"]) == (("rest",), ("rest,dwi",))
-        assert (params["staged_prep"], params["staged_post"]) == (("cards",), ("cards,kidvid",))
+        # repeated options come back as a tuple or a list depending on the typer version
+        multi = {f: list(params[f]) for f in ("intermed", "bids_prep", "bids_post", "staged_prep", "staged_post")}
+        assert multi == {"intermed": ["volume,bfc"], "bids_prep": ["rest"], "bids_post": ["rest,dwi"],
+                         "staged_prep": ["cards"], "staged_post": ["cards,kidvid"]}
         assert all(params[f] for f in ("dry_run", "resume", "skip_preflight", "skip_bids_validation"))
 
     def test_config_dir_reaches_the_subprocess_as_an_argument(self, callbacks):
