@@ -50,6 +50,7 @@ Key points:
 
 ---
 
+(config-resolution)=
 ## Config Resolution
 
 Every task has a **global config** entry in `config/config.yaml` (shared across all projects) and an optional **project override** in `config/project_config/{project}_config.yaml` under the `tasks:` key.

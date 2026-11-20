@@ -42,6 +42,7 @@ if you want them fully isolated.
 
 ---
 
+(detect-subjects)=
 ## 2. Detect subjects
 
 ```bash

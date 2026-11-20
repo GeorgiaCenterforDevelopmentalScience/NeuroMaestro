@@ -126,7 +126,7 @@ neuromaestro detect-subjects /data/BIDS --prefix "sub-"
 neuromaestro detect-subjects /data/raw --prefix ""
 ```
 
-Returns subject IDs with the prefix stripped; pass these bare IDs to `--subjects` in all subsequent commands. See [Complete Pipeline Walkthrough](full-pipeline.md#2-detect-subjects) for how the prefix mechanism works.
+Returns subject IDs with the prefix stripped; pass these bare IDs to `--subjects` in all subsequent commands. See [Complete Pipeline Walkthrough](full-pipeline.md#detect-subjects) for how the prefix mechanism works.
 
 ### Step 3: Dry-run a single subject
 
