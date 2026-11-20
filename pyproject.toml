@@ -68,7 +68,8 @@ Changelog = "https://github.com/GeorgiaCenterforDevelopmentalScience/NeuroMaestr
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 # strict-markers turns a typo'd @pytest.mark into an error instead of a warning
-addopts = "--strict-markers --strict-config"
+# dash ships a pytest plugin these tests never use, and its old-style hooks trip filterwarnings
+addopts = "--strict-markers --strict-config -p no:dash"
 # deprecations from pandas/plotly/dash fail now rather than on the HPC
 filterwarnings = ["error"]
 
