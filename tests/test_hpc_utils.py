@@ -1204,6 +1204,13 @@ class TestReservedEnvNames:
                 self._build(tmp_path, scripts_dir,
                             {"name": "t", "profile": "standard", "work_dir": "/elsewhere"})
 
+    def test_task_param_named_container_path_is_rejected(self, tmp_path, scripts_dir):
+        # the wrapper sets it on the node, after the task parameters
+        with patch(PIPELINE_CONFIG_PATH, MOCK_CONFIG), patch(HPC_CONFIG_PATH, MOCK_HPC_CONFIG):
+            with pytest.raises(ValueError, match=r"\$CONTAINER_PATH"):
+                self._build(tmp_path, scripts_dir,
+                            {"name": "t", "profile": "standard", "container_path": "/other.sif"})
+
     def test_container_dir_from_envir_dir_is_still_allowed(self, tmp_path, scripts_dir):
         """CONTAINER_DIR's legitimate source is envir_dir, which re-exports the
         same value the wrapper already holds. Adding it to the name list would

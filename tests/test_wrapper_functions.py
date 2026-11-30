@@ -8,9 +8,12 @@ Only the units that can run without a scheduler are covered:
   - resolve_scheduler_ids (array index and job id under SLURM, PBS Pro and Torque)
   - execute_script_with_logging (exit code and end status of the task script)
   - create_env_file (Python isolation after module loads, private file, values sourced verbatim)
+  - stage_container (the image path a task sees, and its private node-local copy)
 """
 
 import getpass
+import os
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -307,3 +310,150 @@ class TestEnvFile:
         assert "ERROR: Could not write the job environment file" in result.stdout
         assert result.stdout.splitlines()[-1] == "rc=1"
         assert not marker.exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX ownership, modes and flock")
+class TestStageContainer:
+
+    @pytest.fixture
+    def image(self, tmp_path):
+        containers = tmp_path / "containers"
+        containers.mkdir()
+        (containers / "app.sif").write_bytes(b"image v1")
+        return containers / "app.sif"
+
+    @staticmethod
+    def _cache(tmp_path):
+        import pwd
+        return tmp_path / "stage" / f"{pwd.getpwuid(os.geteuid()).pw_name}_sif"
+
+    def _stage(self, tmp_path, prelude="", **env):
+        """Output lines of one stage_container call, and the CONTAINER_PATH it left."""
+        result = run_bash(
+            prelude + 'stage_container\necho "path=${CONTAINER_PATH-unset}"',
+            env={"CONTAINER_DIR": (tmp_path / "containers").as_posix(), "CONTAINER": "app.sif", **env},
+        )
+        *lines, path = result.stdout.splitlines()
+        assert path.startswith("path="), result.stdout + result.stderr
+        return lines, path[len("path="):]
+
+    def _staged_run(self, tmp_path, prelude="", **env):
+        return self._stage(tmp_path, prelude, STAGE_DIR=(tmp_path / "stage").as_posix(), **env)
+
+    def test_without_stage_dir_the_original_image_is_used_and_nothing_is_created(self, tmp_path, image):
+        lines, path = self._stage(tmp_path)
+        assert path == image.as_posix()
+        assert lines == [f"Container: {image.as_posix()}"]
+        assert sorted(p.name for p in tmp_path.iterdir()) == ["containers"]
+
+    def test_task_without_container_leaves_container_path_unset(self, tmp_path, image):
+        # a value inherited from the submitting shell must not reach a task that runs no image
+        lines, path = self._staged_run(tmp_path, CONTAINER="", CONTAINER_PATH="/stale/old.sif")
+        assert (lines, path) == ([], "unset")
+        assert not (tmp_path / "stage").exists()
+
+    def test_the_task_runs_a_private_copy_with_the_same_content(self, tmp_path, image):
+        lines, path = self._staged_run(tmp_path)
+        staged = self._cache(tmp_path) / "app.sif"
+        assert path == staged.as_posix()
+        assert lines == [f"Container: {staged.as_posix()}"]
+        assert staged.read_bytes() == b"image v1"
+        assert stat.S_IMODE(os.stat(self._cache(tmp_path)).st_mode) == 0o700
+
+    def test_a_new_cache_is_private_from_the_start(self, tmp_path, image):
+        # under a group-writable umask, a cache made private only by chmod is open until then
+        no_chmod = 'umask 002\nchmod() { :; }\n'
+        self._staged_run(tmp_path, prelude=no_chmod)
+        assert stat.S_IMODE(os.stat(self._cache(tmp_path)).st_mode) == 0o700
+
+    def test_an_existing_cache_of_ones_own_is_made_private(self, tmp_path, image):
+        self._cache(tmp_path).mkdir(parents=True, mode=0o755)
+        os.chmod(self._cache(tmp_path), 0o755)
+        _lines, path = self._staged_run(tmp_path)
+        assert path == (self._cache(tmp_path) / "app.sif").as_posix()
+        assert stat.S_IMODE(os.stat(self._cache(tmp_path)).st_mode) == 0o700
+
+    def test_a_later_job_reuses_the_copy(self, tmp_path, image):
+        _lines, first = self._staged_run(tmp_path)
+        inode = os.stat(first).st_ino
+        _lines, second = self._staged_run(tmp_path)
+        assert second == first
+        assert os.stat(second).st_ino == inode
+
+    def test_a_copy_of_another_size_is_replaced(self, tmp_path, image):
+        self._cache(tmp_path).mkdir(parents=True, mode=0o700)
+        (self._cache(tmp_path) / "app.sif").write_bytes(b"old")
+        _lines, path = self._staged_run(tmp_path)
+        assert path == (self._cache(tmp_path) / "app.sif").as_posix()
+        assert Path(path).read_bytes() == b"image v1"
+
+    def test_a_symlinked_cache_is_refused_and_its_target_left_untouched(self, tmp_path, image):
+        # another user could create the link first and swap the image behind it
+        target = tmp_path / "elsewhere"
+        target.mkdir(mode=0o755)
+        os.chmod(target, 0o755)
+        (tmp_path / "stage").mkdir()
+        self._cache(tmp_path).symlink_to(target)
+        lines, path = self._staged_run(tmp_path)
+        assert path == image.as_posix()
+        assert lines[0] == f"WARNING: {self._cache(tmp_path).as_posix()} is a symlink or not your own directory, image not staged"
+        assert list(target.iterdir()) == []
+        assert stat.S_IMODE(os.stat(target).st_mode) == 0o755
+
+    @pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root writes anywhere")
+    def test_an_unwritable_stage_dir_falls_back_to_the_original(self, tmp_path, image):
+        (tmp_path / "stage").mkdir(mode=0o500)
+        os.chmod(tmp_path / "stage", 0o500)
+        try:
+            lines, path = self._staged_run(tmp_path)
+        finally:
+            os.chmod(tmp_path / "stage", 0o700)
+        assert path == image.as_posix()
+        assert f"WARNING: cannot create {self._cache(tmp_path).as_posix()}, image not staged" in lines
+
+    def test_a_failed_copy_falls_back_and_leaves_no_partial_file(self, tmp_path, image):
+        # a copy that dies half way, as on a full disk
+        failing_cp = 'cp() { printf partial > "$2"; return 1; }\n'
+        lines, path = self._staged_run(tmp_path, prelude=failing_cp)
+        assert path == image.as_posix()
+        assert f"WARNING: copying the image to {self._cache(tmp_path).as_posix()} failed, image not staged" in lines
+        assert sorted(p.name for p in self._cache(tmp_path).iterdir()) == ["app.sif.lock"]
+
+    def test_a_stale_copy_is_not_run_when_the_recopy_fails(self, tmp_path, image):
+        self._cache(tmp_path).mkdir(parents=True, mode=0o700)
+        (self._cache(tmp_path) / "app.sif").write_bytes(b"old")
+        _lines, path = self._staged_run(tmp_path, prelude='cp() { return 1; }\n')
+        assert path == image.as_posix()
+
+    def test_a_missing_image_is_not_staged(self, tmp_path, image):
+        lines, path = self._staged_run(tmp_path, CONTAINER="missing.sif")
+        assert path == (tmp_path / "containers" / "missing.sif").as_posix()
+        assert not (tmp_path / "stage").exists()
+
+    def test_a_symlinked_image_is_copied_as_a_file_and_reused(self, tmp_path):
+        store = tmp_path / "store"
+        store.mkdir()
+        (store / "app_v1.sif").write_bytes(b"image v1")
+        (tmp_path / "containers").mkdir()
+        (tmp_path / "containers" / "app.sif").symlink_to(store / "app_v1.sif")
+        _lines, first = self._staged_run(tmp_path)
+        staged = self._cache(tmp_path) / "app.sif"
+        assert first == staged.as_posix()
+        assert not staged.is_symlink() and staged.read_bytes() == b"image v1"
+        inode = os.stat(staged).st_ino
+        _lines, second = self._staged_run(tmp_path)
+        assert second == first and os.stat(staged).st_ino == inode
+
+    def test_the_task_script_runs_the_staged_image(self, tmp_path, image):
+        script = tmp_path / "task.sh"
+        script.write_text('echo "task sees $CONTAINER_PATH"\n')
+        log = tmp_path / "job.log"
+        run_bash(
+            'python3() { :; }\n'
+            f'LOG_PATH="{log.as_posix()}"\n'
+            f'execute_script_with_logging "{script.as_posix()}" 001 rest',
+            env={"CONTAINER_DIR": (tmp_path / "containers").as_posix(), "CONTAINER": "app.sif",
+                 "STAGE_DIR": (tmp_path / "stage").as_posix()},
+        )
+        staged = (self._cache(tmp_path) / "app.sif").as_posix()
+        assert f"task sees {staged}" in log.read_text().splitlines()

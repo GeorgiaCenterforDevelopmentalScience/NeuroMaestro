@@ -162,6 +162,7 @@ neuromaestro force-rebuild /data/work
 - Check resource limits: `sacctmgr show assoc user=$USER`
 - Reduce concurrent array jobs: lower `array_limit` on the task's resource profile in `hpc_config.yaml`
 
+(container-mounting)=
 ### Container Mounting (Apptainer / Singularity)
 
 **`FATAL: container creation failed: ... squashfuse_ll failed to mount ... in 10s`**
@@ -173,44 +174,19 @@ This is probabilistic, not deterministic. It is far more likely with:
 - High concurrency (many array tasks starting in the same window)
 - Peak cluster hours (Monday morning, weekday daytime) and shared (non-dedicated) nodes
 
-The bundled `ds027` example scripts avoid this by staging the image to node-local disk before running. The template scripts that `neuromaestro init` copies do not include this block, so add it to your own container scripts if you see the timeout. The block works as follows:
-- The image is copied once to `/tmp/${USER}_sif/` on the compute node, and the container runs from that local copy. A local squashfuse mount completes in well under a second, so the 10s timeout never triggers.
-- A per-node `flock` guarantees only one job on a node copies the image; other jobs wait and then reuse the same copy, so a burst of same-node jobs does not each copy in parallel.
-- If staging fails (see disk-full below), the script prints a warning and falls back to the network image, so the job still runs.
-- `APPTAINER_TMPDIR` / `SINGULARITY_TMPDIR` are also pointed at node-local disk for session scratch.
+To avoid it, set [`stage_dir`](../configuration/project-config.md#stage-dir) under `envir_dir` to a disk local to the compute nodes, and run the image as `${CONTAINER_PATH}` in your container scripts, as the template scripts do:
 
-This is the block near the top of each `ds027` container script (before `singularity run`). Copy it into any container script, then run `singularity run ... ${local_container} ...` instead of `${CONTAINER_DIR}/${CONTAINER}`:
-
-```bash
-# Point Apptainer session/cache to node-local disk to avoid squashfuse mount timeout
-apptainer_tmp="${SLURM_TMPDIR:-${TMPDIR:-/tmp}}/apptainer_${SLURM_JOB_ID:-$$}"
-mkdir -p "${apptainer_tmp}"
-export APPTAINER_TMPDIR="${apptainer_tmp}"
-export APPTAINER_CACHEDIR="${apptainer_tmp}"
-export SINGULARITY_TMPDIR="${apptainer_tmp}"
-export SINGULARITY_CACHEDIR="${apptainer_tmp}"
-
-# Stage container image to node-local disk to avoid squashfuse mount timeout.
-# Per-node lock: only one job copies, others wait then reuse. Fall back to the
-# network image if staging fails (e.g. local disk full).
-src_container="${CONTAINER_DIR}/${CONTAINER}"
-node_cache="/tmp/${USER}_sif"
-staged="${node_cache}/${CONTAINER}"
-local_container="${src_container}"
-mkdir -p "${node_cache}" 2>/dev/null
-(
-    flock 9
-    if [ ! -s "${staged}" ] || [ "$(stat -c%s "${staged}" 2>/dev/null)" != "$(stat -c%s "${src_container}")" ]; then
-        tmp_copy="${staged}.tmp.$$"
-        cp "${src_container}" "${tmp_copy}" 2>/dev/null && mv -f "${tmp_copy}" "${staged}" || rm -f "${tmp_copy}"
-    fi
-) 9>"${node_cache}/${CONTAINER}.lock"
-if [ -s "${staged}" ] && [ "$(stat -c%s "${staged}" 2>/dev/null)" = "$(stat -c%s "${src_container}")" ]; then
-    local_container="${staged}"
-else
-    echo "WARNING: staging to ${node_cache} failed (disk full?), using network image"
-fi
+```yaml
+envir_dir:
+  container_dir: "/work/cglab/containers"
+  stage_dir: "/tmp"
 ```
+
+- Each job copies the image once to `<stage_dir>/${USER}_sif/` on its compute node, and the container runs from that local copy. A local squashfuse mount completes in well under a second, so the 10s timeout never triggers.
+- A per-node `flock` guarantees only one job on a node copies the image. Other jobs wait and then reuse the same copy, so a burst of same-node jobs does not each copy in parallel.
+- If staging fails (see disk-full below), the job log says why and the job runs the network image.
+
+A script that runs `${CONTAINER_DIR}/${CONTAINER}` still reads the network image, so replace that with `${CONTAINER_PATH}`. The bundled `ds027` scripts keep the staging block they were published with and need no `stage_dir`.
 
 If mount timeouts still appear (staging fell back to the network image), also:
 - Lower concurrency via `array_limit` on the task's resource profile in `hpc_config.yaml`
@@ -218,10 +194,10 @@ If mount timeouts still appear (staging fell back to the network image), also:
 
 **`cp: ... No space left on device` when staging the image**
 
-Node-local `/tmp` filled up. On shared nodes `/tmp` is shared with other users' jobs, so it can be nearly full before your copy starts. Scripts with the staging block handle this gracefully (fall back to the network image), so the job does not hard-fail, but that job loses the staging benefit.
+The node-local disk filled up. On shared nodes `/tmp` is shared with other users' jobs, so it can be nearly full before your copy starts. The job then runs the network image instead of failing, but loses the staging benefit. With `stage_dir: /tmp`:
 - Inspect a compute node: `srun --pty bash -c 'df -h -T /tmp; du -sh /tmp/${USER}_sif'`
 - Clear your own leftovers on a node: `srun -w <node> bash -c 'rm -rf /tmp/${USER}_sif'`
-- Most clusters reap `/tmp` automatically (epilog or tmpwatch); only your own files (`/tmp/${USER}_sif`, `/tmp/apptainer_*`) are yours to remove
+- Most clusters reap `/tmp` automatically (epilog or tmpwatch). Only your own `<stage_dir>/${USER}_sif` is yours to remove
 
 ### Python Environment
 

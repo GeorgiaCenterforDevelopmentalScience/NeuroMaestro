@@ -232,6 +232,47 @@ PYISO_EOF
     } > "$ENV_FILE" || return 1
 }
 
+# Exports CONTAINER_PATH, the image the task runs, for a task that sets `container`
+stage_container() {
+    unset CONTAINER_PATH
+    [ -n "${CONTAINER:-}" ] || return 0
+    export CONTAINER_PATH="${CONTAINER_DIR}/${CONTAINER}"
+    if [ -n "${STAGE_DIR:-}" ] && [ -f "${CONTAINER_PATH}" ]; then
+        _stage_image
+    fi
+    echo "Container: ${CONTAINER_PATH}"
+}
+
+# Points CONTAINER_PATH at a copy in the user's private cache under STAGE_DIR, or keeps it on failure
+_stage_image() {
+    local cache staged
+    cache="${STAGE_DIR}/${USER:-$(id -un)}_sif"
+    staged="${cache}/${CONTAINER}"
+    if ! (umask 077 && mkdir -p "${cache}"); then
+        echo "WARNING: cannot create ${cache}, image not staged"
+        return
+    fi
+    # a directory another user created first could hold a swapped image
+    if [ -L "${cache}" ] || [ ! -O "${cache}" ] || ! chmod 700 "${cache}"; then
+        echo "WARNING: ${cache} is a symlink or not your own directory, image not staged"
+        return
+    fi
+    # one job per node copies, the others wait and reuse its copy
+    (
+        flock 9
+        if [ "$(stat -L -c%s "${staged}" 2>/dev/null)" != "$(stat -L -c%s "${CONTAINER_PATH}")" ]; then
+            if ! { cp "${CONTAINER_PATH}" "${staged}.tmp.$$" && mv -f "${staged}.tmp.$$" "${staged}"; }; then
+                rm -f "${staged}.tmp.$$"
+            fi
+        fi
+    ) 9>"${cache}/${CONTAINER}.lock"
+    if [ -f "${staged}" ] && [ "$(stat -L -c%s "${staged}")" = "$(stat -L -c%s "${CONTAINER_PATH}")" ]; then
+        CONTAINER_PATH="${staged}"
+    else
+        echo "WARNING: copying the image to ${cache} failed, image not staged"
+    fi
+}
+
 # Execute script with logging
 execute_script_with_logging() {
     local script_path="$1"
@@ -276,6 +317,9 @@ execute_script_with_logging() {
         ${INPUT_FINGERPRINT_PATHS:+--fingerprint-paths "$INPUT_FINGERPRINT_PATHS"} \
         --db-path "$DB_PATH" 2>&1 | tee -a "$LOG_PATH"
     warn_if_failed "${PIPESTATUS[0]}" "log job start"
+
+    # a redirect, unlike a pipe into tee, keeps the function in this shell so its export reaches the script
+    stage_container >> "$LOG_PATH" 2>&1
 
     # Execute the script
     if [[ "$script_path" == *.py ]]; then

@@ -24,15 +24,15 @@ RESERVED_ENV_NAMES = {
     "PATH", "HOME", "SHELL", "PWD", "OLDPWD", "IFS",
 }
 
-# The wrapper exports these before GLOBAL_ENV_VARS/TASK_PARAMS, so a config key that
-# upper-cases to one of them wins silently. CONTAINER_DIR is excluded: envir_dir is
+# The wrapper sets these itself, so a config key that upper-cases to one of them
+# collides silently. CONTAINER_DIR is excluded: envir_dir is
 # where it legitimately comes from, and it is re-exported with the same value.
 WRAPPER_ENV_NAMES = {
     "SUBJECTS", "SUBJECT_ID", "SUBJECTS_ARRAY", "NUM_SUBJECTS",
     "INPUT_DIR", "OUTPUT_DIR", "WORK_DIR",
     "LOG_DIR", "SUB_LOG_DIR", "LOG_PATH",
     "DB_PATH", "TASK_NAME", "SCRIPT_DIR", "EXECUTION_ID", "ENV_FILE",
-    "INPUT_FINGERPRINT", "INPUT_FINGERPRINT_PATHS",
+    "INPUT_FINGERPRINT", "INPUT_FINGERPRINT_PATHS", "CONTAINER_PATH",
 }
 
 

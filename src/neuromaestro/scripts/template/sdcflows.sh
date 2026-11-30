@@ -21,7 +21,7 @@ singularity run \
     -B ${input_dir}:/data \
     -B ${work_dir}:/work \
     -B ${output_dir}:/output \
-    ${CONTAINER_DIR}/${CONTAINER} \
+    ${CONTAINER_PATH} \
     sdcflows /data /output \
     participant --participant-label ${subject} \
     -w /work \

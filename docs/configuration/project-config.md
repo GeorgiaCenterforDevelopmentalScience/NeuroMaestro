@@ -177,6 +177,20 @@ All paths become `$UPPERCASE_ENV_VARS` inside wrapper scripts:
 | `freesurfer_dir` | `$FREESURFER_DIR` | FreeSurfer license |
 | `config_dir` | `$CONFIG_DIR` | BIDS conversion configs |
 | `stimulus_dir` | `$STIMULUS_DIR` | Task timing/stimulus files |
+| `stage_dir` | `$STAGE_DIR` | Node-local directory for copies of the container images, see below (optional, off when unset) |
+
+(stage-dir)=
+#### Staging container images
+
+With `stage_dir` set, each job of a task that has a `container` first copies the image to `<stage_dir>/<user>_sif/` on its compute node, then runs it from there. This avoids the mount timeouts that many jobs reading one image over the network can cause (see [Container Mounting](../how-to/debug-failures.md#container-mounting)). Use a disk local to the node, such as `/tmp`:
+
+```yaml
+envir_dir:
+  container_dir: "/work/cglab/containers"
+  stage_dir: "/tmp"
+```
+
+Your scripts run the image as `$CONTAINER_PATH`, which points at the copy, or at `$CONTAINER_DIR/$CONTAINER` when `stage_dir` is unset or the copy fails. The first job on a node copies the image while the others on that node wait, and later jobs reuse the copy until the image's size changes. The copy directory is made private to you (mode 700). If it is a symlink or belongs to another user, or the copy fails (for example on a full disk), the job runs the original image and its log says why. The log also names the image each job ran, on a `Container:` line.
 
 ### `global_python`
 Shell commands run on the compute node before every task, used to activate the Python environment for database logging. The environment needs Python 3.11 or newer and `typer`. The logging script otherwise uses only the Python standard library.
@@ -192,7 +206,7 @@ Common per-task fields:
 | Field | Description |
 |-------|-------------|
 | `environ` | List of module group names to load |
-| `container` | Singularity `.sif` filename (looked up in `container_dir`) |
+| `container` | Singularity `.sif` filename (looked up in `container_dir`). Scripts run it as `$CONTAINER_PATH` |
 | `license` | License file (e.g., FreeSurfer) relative to `freesurfer_dir` |
 | `template` | Template filename (looked up in `template_dir`) |
 | `remove_TRs` | Number of dummy TRs to drop at the start |
@@ -367,7 +381,7 @@ execute_wrapper "/path/to/scripts/branch/afni_cards_preprocessing.sh"
 
 *Values are passed through literally.* They are written into the wrapper in single quotes, so a value containing `$VAR`, a backtick or `$(...)` reaches your script exactly as written rather than being expanded on the compute node. If you need something evaluated at run time, put it in `global_python` or `modules` instead: those are command lists and still expand normally.
 
-*A few key names are reserved.* Every key is upper-cased, so a key named `path` would become `export PATH=...` and leave the job unable to find any command. Submission fails with an error if a key maps to `PATH`, `HOME`, `SHELL`, `PWD`, `OLDPWD` or `IFS`, or to a variable the wrapper sets itself: `SUBJECTS`, `SUBJECT_ID`, `SUBJECTS_ARRAY`, `NUM_SUBJECTS`, `INPUT_DIR`, `OUTPUT_DIR`, `WORK_DIR`, `LOG_DIR`, `SUB_LOG_DIR`, `LOG_PATH`, `DB_PATH`, `TASK_NAME`, `SCRIPT_DIR`, `EXECUTION_ID`, `ENV_FILE`, `INPUT_FINGERPRINT` or `INPUT_FINGERPRINT_PATHS`. Rename it, for example to `tool_path`. A key that is not a valid shell variable name once upper-cased (anything but letters, digits and underscores, or a leading digit, as in `my-param` or `voxel.size`) is rejected the same way. Under `envir_dir`, keys named `session`, `prefix` or `project` are silently replaced by the values of the current run. Other environment variables are yours to set: a key named `lc_all` or `pythonpath` is accepted, since a task may legitimately need to override those.
+*A few key names are reserved.* Every key is upper-cased, so a key named `path` would become `export PATH=...` and leave the job unable to find any command. Submission fails with an error if a key maps to `PATH`, `HOME`, `SHELL`, `PWD`, `OLDPWD` or `IFS`, or to a variable the wrapper sets itself: `SUBJECTS`, `SUBJECT_ID`, `SUBJECTS_ARRAY`, `NUM_SUBJECTS`, `INPUT_DIR`, `OUTPUT_DIR`, `WORK_DIR`, `LOG_DIR`, `SUB_LOG_DIR`, `LOG_PATH`, `DB_PATH`, `TASK_NAME`, `SCRIPT_DIR`, `EXECUTION_ID`, `ENV_FILE`, `INPUT_FINGERPRINT`, `INPUT_FINGERPRINT_PATHS` or `CONTAINER_PATH`. Rename it, for example to `tool_path`. A key that is not a valid shell variable name once upper-cased (anything but letters, digits and underscores, or a leading digit, as in `my-param` or `voxel.size`) is rejected the same way. Under `envir_dir`, keys named `session`, `prefix` or `project` are silently replaced by the values of the current run. Other environment variables are yours to set: a key named `lc_all` or `pythonpath` is accepted, since a task may legitimately need to override those.
 :::
 
 ### 3. Your analysis script uses those variables
@@ -393,7 +407,7 @@ afni_proc.py \
 
 ### 4. Adding a custom parameter
 
-Any key you add under `tasks.<name>` that is not a structural field (`name`, `scripts`, `profile`, `array`, `input_from`, `output_pattern`, `environ`, `input_fingerprint`, `input_fingerprint_paths`) is automatically exported as `$UPPERCASE` with no code changes needed. So is `container` (as `$CONTAINER`), and so are the non-structural keys inherited from `config.yaml` (`stage`, `multi_stage`). For example:
+Any key you add under `tasks.<name>` that is not a structural field (`name`, `scripts`, `profile`, `array`, `input_from`, `output_pattern`, `environ`, `input_fingerprint`, `input_fingerprint_paths`) is automatically exported as `$UPPERCASE` with no code changes needed. So is `container` (as `$CONTAINER`, with the full path of the image to run in `$CONTAINER_PATH`, see [`stage_dir`](#stage-dir)), and so are the non-structural keys inherited from `config.yaml` (`stage`, `multi_stage`). For example:
 
 ```yaml
 tasks:
