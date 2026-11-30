@@ -1,0 +1,193 @@
+"""Compare the input files recorded at job start with the files on disk now."""
+
+import csv
+import json
+import os
+import sqlite3
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Dict, List, Optional, Sequence
+
+from .job_db import collect_input_files
+
+_NS = 10 ** 9
+
+CSV_FIELDS = ["task", "subject", "session", "job_id", "job_start", "change", "path",
+              "recorded_size", "current_size", "recorded_mtime", "current_mtime"]
+
+
+@dataclass
+class ChangeReport:
+    has_records: bool
+    checked: int = 0
+    rows: List[dict] = field(default_factory=list)
+    unrecorded: List[dict] = field(default_factory=list)
+
+
+def _connect_read_only(db_path: str) -> sqlite3.Connection:
+    return sqlite3.connect(Path(db_path).resolve().as_uri() + "?mode=ro", uri=True)
+
+
+def _in_clause(column: str, values: Sequence[str], params: list) -> str:
+    params.extend(values)
+    return f" AND {column} IN ({','.join('?' * len(values))})"
+
+
+def latest_successful_jobs(conn, tasks=None, subjects=None, sessions=None) -> List[dict]:
+    """The latest successful job per subject, task and session, with the id of its input record if any."""
+    params: list = []
+    filters = ""
+    if tasks:
+        filters += _in_clause("js.task_name", tasks, params)
+    if subjects:
+        filters += _in_clause("js.subject", subjects, params)
+    if sessions:
+        filters += _in_clause("js.session", sessions, params)
+    sql = f"""
+        SELECT js.id, js.subject, js.task_name, js.session, js.job_id, js.start_time,
+               (SELECT MAX(fs.id) FROM job_file_sets fs
+                WHERE fs.job_status_id = js.id AND fs.role = 'input') AS set_id
+        FROM job_status js
+        WHERE js.status = 'SUCCESS'
+          AND js.start_time = (
+              SELECT MAX(j2.start_time) FROM job_status j2
+              WHERE j2.status = 'SUCCESS'
+                AND j2.subject = js.subject AND j2.task_name = js.task_name
+                AND (j2.session = js.session OR (j2.session IS NULL AND js.session IS NULL)))
+          {filters}
+        ORDER BY js.task_name, js.subject, js.session, js.id
+    """
+    conn.row_factory = sqlite3.Row
+    latest: Dict[tuple, dict] = {}
+    for row in conn.execute(sql, params):
+        # a log merged twice gives two identical rows, the later one is kept
+        latest[(row["subject"], row["task_name"], row["session"])] = dict(row)
+    return list(latest.values())
+
+
+def classify(recorded: dict, current: Optional[os.stat_result]) -> Optional[str]:
+    """How a recorded file differs from its current state, or None when it does not."""
+    if recorded.get("size") is None:
+        # unreadable when recorded
+        return None if current is None else "modified"
+    if current is None:
+        return "missing"
+    # whole seconds: sub-second timestamps can differ between clients of a network filesystem
+    if (recorded["size"] != current.st_size
+            or recorded["mtime_ns"] // _NS != current.st_mtime_ns // _NS):
+        return "modified"
+    if (recorded["ctime_ns"] // _NS != current.st_ctime_ns // _NS
+            or str(recorded["inode"]) != str(current.st_ino)):
+        return "metadata"
+    return None
+
+
+def _stat(path: str, cache: dict) -> Optional[os.stat_result]:
+    if path not in cache:
+        try:
+            cache[path] = os.stat(path)
+        except OSError:
+            cache[path] = None
+    return cache[path]
+
+
+def _timestamp(ns: Optional[int]) -> Optional[str]:
+    return None if ns is None else datetime.fromtimestamp(ns / _NS).isoformat(timespec="seconds")
+
+
+def _change_row(kind: str, path: str, recorded: Optional[dict], current) -> dict:
+    recorded = recorded or {}
+    return {
+        "change": kind,
+        "path": path,
+        "recorded_size": recorded.get("size"),
+        "current_size": None if current is None else current.st_size,
+        "recorded_mtime": _timestamp(recorded.get("mtime_ns")),
+        "current_mtime": None if current is None else _timestamp(current.st_mtime_ns),
+    }
+
+
+def compare_file_set(root: str, patterns: List[str], recorded_files: List[dict],
+                     stat_cache: dict, glob_cache: dict) -> List[dict]:
+    """Modified, metadata-only, missing and added files of one recorded input set."""
+    changes = []
+    recorded_paths = set()
+    for recorded in recorded_files:
+        path = os.path.normpath(os.path.join(root, recorded["path"]))
+        recorded_paths.add(path)
+        current = _stat(path, stat_cache)
+        kind = classify(recorded, current)
+        if kind:
+            changes.append(_change_row(kind, path, recorded, current))
+    key = (root, tuple(patterns))
+    if key not in glob_cache:
+        glob_cache[key] = collect_input_files(root, patterns)[0]
+    for path in glob_cache[key]:
+        if path not in recorded_paths:
+            changes.append(_change_row("added", path, None, _stat(path, stat_cache)))
+    return changes
+
+
+def check_input_changes(db_path: str, tasks=None, subjects=None, sessions=None) -> ChangeReport:
+    """Every input file changed since the latest successful job of each subject, task and session read it."""
+    conn = _connect_read_only(db_path)
+    try:
+        if not conn.execute("SELECT 1 FROM sqlite_master "
+                            "WHERE type = 'table' AND name = 'job_file_sets'").fetchone():
+            return ChangeReport(has_records=False)
+        report = ChangeReport(has_records=True)
+        stat_cache: dict = {}
+        glob_cache: dict = {}
+        for job in latest_successful_jobs(conn, tasks, subjects, sessions):
+            if job["set_id"] is None:
+                report.unrecorded.append(job)
+                continue
+            file_set = conn.execute("SELECT root, patterns FROM job_file_sets WHERE id = ?",
+                                    (job["set_id"],)).fetchone()
+            recorded = [dict(r) for r in conn.execute(
+                "SELECT path, size, mtime_ns, ctime_ns, inode FROM job_files WHERE set_id = ?",
+                (job["set_id"],))]
+            report.checked += 1
+            changes = compare_file_set(file_set["root"], json.loads(file_set["patterns"] or "[]"),
+                                       recorded, stat_cache, glob_cache)
+            report.rows.extend(
+                {"task": job["task_name"], "subject": job["subject"], "session": job["session"],
+                 "job_id": job["job_id"], "job_start": job["start_time"], **change}
+                for change in changes
+            )
+        return report
+    finally:
+        conn.close()
+
+
+def save_csv(rows: List[dict], path: str) -> None:
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=CSV_FIELDS)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def summary_lines(report: ChangeReport, max_jobs: int = 20) -> List[str]:
+    lines = [f"Checked the inputs of {report.checked} job(s), the latest successful run "
+             "of each subject, task and session."]
+    if report.unrecorded:
+        lines.append(f"{len(report.unrecorded)} more job(s) have no input record "
+                     "(submitted before input fingerprints, or with input_fingerprint: off).")
+    per_job: Dict[tuple, Dict[str, int]] = {}
+    for row in report.rows:
+        counts = per_job.setdefault((row["task"], row["subject"], row["session"]), {})
+        counts[row["change"]] = counts.get(row["change"], 0) + 1
+    if not per_job:
+        lines.append("No input changes found.")
+        return lines
+    lines.append(f"Inputs changed since the job ran: {len(per_job)} job(s)")
+    for (task, subject, session), counts in list(per_job.items())[:max_jobs]:
+        detail = ", ".join(f"{kind} {n}" for kind, n in counts.items())
+        lines.append(f"  {task}  {subject}  session {session or '-'}: {detail}")
+    if len(per_job) > max_jobs:
+        lines.append(f"  ... and {len(per_job) - max_jobs} more, see the CSV")
+    if any(row["change"] == "metadata" for row in report.rows):
+        lines.append("'metadata' means only the change time or inode differs, so the content may be "
+                     "the same (chmod, a copy that kept timestamps, a restore from backup).")
+    return lines

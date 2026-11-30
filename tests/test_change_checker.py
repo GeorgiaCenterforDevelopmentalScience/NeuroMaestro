@@ -1,0 +1,247 @@
+"""
+test_change_checker.py
+
+Tests for pipeline/utils/change_checker.py and the check-changes command:
+  - classify: modified, metadata only, missing, unchanged, whole-second comparison
+  - check_input_changes: latest successful job per subject, task and session,
+    added files, jobs without a record, filters, a database from before fingerprints
+  - check-changes: summary, CSV, missing database
+"""
+
+import csv
+import os
+import re
+import sqlite3
+from types import SimpleNamespace
+
+import pytest
+
+from neuromaestro.pipeline.utils.change_checker import (
+    CSV_FIELDS,
+    ChangeReport,
+    check_input_changes,
+    classify,
+    summary_lines,
+)
+from neuromaestro.pipeline.utils.job_db import ensure_table_exists, log_job_end, log_job_start
+from neuromaestro.pipeline.utils.merge_logs_create_db import merge_json_to_db
+
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+NS = 10 ** 9
+RECORDED = {"size": 10, "mtime_ns": 100 * NS + 5, "ctime_ns": 200 * NS + 5, "inode": "77"}
+
+
+def _current(size=10, mtime_ns=100 * NS + 5, ctime_ns=200 * NS + 5, ino=77):
+    return SimpleNamespace(st_size=size, st_mtime_ns=mtime_ns, st_ctime_ns=ctime_ns, st_ino=ino)
+
+
+class TestClassify:
+
+    def test_unchanged(self):
+        assert classify(RECORDED, _current()) is None
+
+    def test_size_change_is_modified(self):
+        assert classify(RECORDED, _current(size=11)) == "modified"
+
+    def test_mtime_in_another_second_is_modified(self):
+        assert classify(RECORDED, _current(mtime_ns=101 * NS)) == "modified"
+
+    def test_sub_second_difference_is_ignored(self):
+        assert classify(RECORDED, _current(mtime_ns=100 * NS + 999, ctime_ns=200 * NS)) is None
+
+    def test_only_ctime_is_metadata(self):
+        assert classify(RECORDED, _current(ctime_ns=230 * NS)) == "metadata"
+
+    def test_only_inode_is_metadata(self):
+        assert classify(RECORDED, _current(ino=78)) == "metadata"
+
+    def test_gone_is_missing(self):
+        assert classify(RECORDED, None) == "missing"
+
+    def test_unreadable_when_recorded_and_still_gone(self):
+        assert classify({"error": "FileNotFoundError: x"}, None) is None
+
+    def test_unreadable_when_recorded_and_now_present(self):
+        assert classify({"error": "FileNotFoundError: x"}, _current()) == "modified"
+
+
+@pytest.fixture
+def study(tmp_path):
+    bids = tmp_path / "BIDS"
+    for subject in ("001", "002"):
+        anat = bids / f"sub-{subject}" / "anat"
+        anat.mkdir(parents=True)
+        (anat / f"sub-{subject}_T1w.nii.gz").write_bytes(b"t1-" + subject.encode())
+    (bids / "dataset_description.json").write_text("{}")
+    db = tmp_path / "work" / "database" / "pipeline_jobs.db"
+    return SimpleNamespace(bids=bids, db=db, t1=bids / "sub-001" / "anat" / "sub-001_T1w.nii.gz")
+
+
+def _run(study, subject="001", task="rest_preprocess", job_id=None, status="SUCCESS"):
+    common = dict(session="01", job_id=job_id or f"{task}_{subject}", db_path=str(study.db))
+    log_job_start(subject, task, input_dir=str(study.bids), prefix="sub-", **common)
+    log_job_end(subject, task, status, **common)
+
+
+def _merge(study):
+    merge_json_to_db(str(study.db.parent / "json"), str(study.db))
+
+
+def _changes(study, **filters):
+    report = check_input_changes(str(study.db), **filters)
+    return report, {(r["subject"], r["change"], os.path.basename(r["path"])) for r in report.rows}
+
+
+def _old_database(path):
+    conn = sqlite3.connect(path)
+    ensure_table_exists(conn, "job_status")
+    conn.close()
+
+
+class TestCheckInputChanges:
+
+    def test_unchanged_inputs_report_nothing(self, study):
+        _run(study)
+        _merge(study)
+        report, changes = _changes(study)
+        assert (report.checked, changes) == (1, set())
+
+    def test_rewritten_file_is_modified(self, study):
+        _run(study)
+        _merge(study)
+        study.t1.write_bytes(b"re-converted")
+        assert _changes(study)[1] == {("001", "modified", "sub-001_T1w.nii.gz")}
+
+    def test_deleted_file_is_missing(self, study):
+        _run(study)
+        _merge(study)
+        study.t1.unlink()
+        assert _changes(study)[1] == {("001", "missing", "sub-001_T1w.nii.gz")}
+
+    def test_new_file_in_the_subject_folder_is_added(self, study):
+        _run(study)
+        _merge(study)
+        (study.t1.parent / "sub-001_T2w.nii.gz").write_bytes(b"t2")
+        assert _changes(study)[1] == {("001", "added", "sub-001_T2w.nii.gz")}
+
+    def test_new_dataset_sidecar_concerns_every_job(self, study):
+        _run(study, "001")
+        _run(study, "002")
+        _merge(study)
+        (study.bids / "task-rest_bold.json").write_text("{}")
+        assert _changes(study)[1] == {("001", "added", "task-rest_bold.json"),
+                                      ("002", "added", "task-rest_bold.json")}
+
+    def test_replaced_file_with_the_old_timestamps_is_metadata(self, study):
+        # what rsync -a does: a new file renamed over the old one, its timestamps copied
+        _run(study)
+        _merge(study)
+        st = study.t1.stat()
+        replacement = study.t1.with_name("replacement.tmp")
+        replacement.write_bytes(b"t1-XYZ")
+        os.utime(replacement, ns=(st.st_atime_ns, st.st_mtime_ns))
+        os.replace(replacement, study.t1)
+        assert _changes(study)[1] == {("001", "metadata", "sub-001_T1w.nii.gz")}
+
+    def test_only_the_latest_successful_run_counts(self, study):
+        _run(study, job_id="first")
+        study.t1.write_bytes(b"version two")
+        _run(study, job_id="second")
+        study.t1.write_bytes(b"version three!")
+        _run(study, job_id="third", status="FAILED")
+        _merge(study)
+        conn = sqlite3.connect(study.db)
+        for job_id, hour in (("first", 10), ("second", 11), ("third", 12)):
+            conn.execute("UPDATE job_status SET start_time = ? WHERE job_id = ?",
+                         (f"2026-11-30T{hour}:00:00", job_id))
+        conn.commit()
+        conn.close()
+        report, changes = _changes(study)
+        assert report.checked == 1
+        assert {r["job_id"] for r in report.rows} == {"second"}
+        assert changes == {("001", "modified", "sub-001_T1w.nii.gz")}
+
+    def test_jobs_without_a_record_are_counted(self, study):
+        common = dict(session="01", job_id="old", db_path=str(study.db))
+        log_job_start("001", "rest_preprocess", **common)
+        log_job_end("001", "rest_preprocess", "SUCCESS", **common)
+        _merge(study)
+        report, changes = _changes(study)
+        assert (report.checked, len(report.unrecorded), changes) == (0, 1, set())
+
+    def test_filters(self, study):
+        _run(study, "001")
+        _run(study, "002")
+        _run(study, "002", task="rest_post")
+        _merge(study)
+        (study.bids / "dataset_description.json").write_text('{"Name": "x"}')
+        report, changes = _changes(study, tasks=["rest_preprocess"], subjects=["002"], sessions=["01"])
+        assert report.checked == 1
+        assert changes == {("002", "modified", "dataset_description.json")}
+
+    def test_database_from_before_fingerprints_is_left_alone(self, tmp_path):
+        db = tmp_path / "old.db"
+        _old_database(db)
+        assert check_input_changes(str(db)).has_records is False
+        conn = sqlite3.connect(db)
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        conn.close()
+        assert "job_file_sets" not in tables
+
+
+class TestSummary:
+
+    def test_long_lists_are_cut_in_the_terminal(self):
+        rows = [{"task": "t", "subject": f"{i:03d}", "session": "01", "change": "modified"} for i in range(5)]
+        lines = summary_lines(ChangeReport(has_records=True, checked=5, rows=rows), max_jobs=2)
+        assert lines[-1] == "  ... and 3 more, see the CSV"
+
+    def test_metadata_changes_are_explained(self):
+        rows = [{"task": "t", "subject": "001", "session": "01", "change": "metadata"}]
+        lines = summary_lines(ChangeReport(has_records=True, checked=1, rows=rows))
+        assert lines[-1].startswith("'metadata' means only the change time or inode differs")
+
+
+class TestCheckChangesCommand:
+
+    @staticmethod
+    def _invoke(*args):
+        from typer.testing import CliRunner
+        from neuromaestro.pipeline.core import app
+        result = CliRunner().invoke(app, ["check-changes", *args])
+        return result, _ANSI.sub("", result.output)
+
+    def test_summary_and_csv(self, study):
+        _run(study)
+        _merge(study)
+        study.t1.unlink()
+        out_csv = study.db.parent / "changes.csv"
+        result, output = self._invoke("--db-path", str(study.db), "--output", str(out_csv))
+        assert result.exit_code == 0, output
+        assert "Inputs changed since the job ran: 1 job(s)" in output
+        assert "rest_preprocess  001  session 01: missing 1" in output
+        with open(out_csv, newline="", encoding="utf-8") as f:
+            [row] = list(csv.DictReader(f))
+        assert (row["subject"], row["change"], row["current_size"]) == ("001", "missing", "")
+
+    def test_default_csv_lands_next_to_the_database(self, study):
+        _run(study)
+        _merge(study)
+        result, output = self._invoke("--db-path", str(study.db))
+        assert result.exit_code == 0, output
+        assert "No input changes found." in output
+        [csv_file] = study.db.parent.glob("input_changes_*.csv")
+        assert csv_file.read_text(encoding="utf-8").splitlines() == [",".join(CSV_FIELDS)]
+
+    def test_missing_database_is_an_error(self, tmp_path):
+        result, output = self._invoke("--db-path", str(tmp_path / "nope.db"))
+        assert result.exit_code == 1
+        assert "no database at" in output
+
+    def test_database_without_fingerprints_says_so(self, tmp_path):
+        db = tmp_path / "old.db"
+        _old_database(db)
+        result, output = self._invoke("--db-path", str(db))
+        assert result.exit_code == 0, output
+        assert "holds no input fingerprints yet" in output
