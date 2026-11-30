@@ -16,10 +16,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 3.10 is the floor declared in pyproject and is otherwise untested,
-        # 3.11 is what the HPC modules load, 3.14 is local development.
-        # Path and pathlib behaviour differs across this range.
-        python-version: ['3.10', '3.11', '3.14']
+        # Every version listed in the pyproject classifiers.
+        python-version: ['3.10', '3.11', '3.12', '3.13', '3.14']
 
     steps:
       - uses: actions/checkout@v4
