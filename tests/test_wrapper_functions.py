@@ -17,8 +17,9 @@ from pathlib import Path
 
 import pytest
 
-WRAPPER = (Path(__file__).resolve().parent.parent
-           / "src" / "neuromaestro" / "pipeline" / "utils" / "wrapper_functions.sh")
+import neuromaestro
+
+WRAPPER = Path(neuromaestro.__file__).parent / "pipeline" / "utils" / "wrapper_functions.sh"
 
 
 def run_bash(script: str, env: dict = None) -> subprocess.CompletedProcess:

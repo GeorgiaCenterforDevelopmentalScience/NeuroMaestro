@@ -17,6 +17,7 @@ import pytest
 from pathlib import Path
 from unittest.mock import patch
 
+import neuromaestro
 from tests.conftest import (
     MOCK_CONFIG,
     MOCK_HPC_CONFIG,
@@ -24,7 +25,7 @@ from tests.conftest import (
     mock_script_names,
 )
 
-_PKG = Path(__file__).resolve().parent.parent / "src" / "neuromaestro"
+_PKG = Path(neuromaestro.__file__).parent
 
 
 def _load_yaml(name):
