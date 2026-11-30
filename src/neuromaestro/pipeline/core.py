@@ -181,14 +181,15 @@ def run(
             raise typer.Exit(1)
         
         # Extract global parameters (root-level config)
-        prefix = project_config.get('prefix', '')
+        prefix = project_config.get('prefix', 'sub-')
         envir_dir = project_config.get('envir_dir', {})
         container_dir = envir_dir.get('container_dir')
         if not container_dir:
             raise ValueError("container_dir not found in envir_dir config")
 
         if not prefix:
-            typer.echo("Error: 'prefix' not found in project config", err=True)
+            typer.echo("Error: 'prefix' in the project config is empty. Set it to the subject folder prefix, "
+                       "or remove it to use 'sub-'.", err=True)
             raise typer.Exit(1)
 
         # Pre-flight checks
@@ -248,14 +249,9 @@ def run(
         option_env = {k: v for k, v in option_env.items() if v is not None}
 
         # Setup database
-        db_config = project_config.get('database', {})
-
-        # Check if database config exists
-        if not db_config or 'db_path' not in db_config:
-            typer.echo("Error: 'database.db_path' not found in project config", err=True)
-            raise typer.Exit(1)
-
-        db_path = db_config['db_path'].replace('$WORK_DIR', original_work_dir)
+        db_path = ((project_config.get('database') or {}).get('db_path')
+                   or '$WORK_DIR/database/pipeline_jobs.db')
+        db_path = db_path.replace('$WORK_DIR', original_work_dir)
         if '$WORK_DIR' in db_path:
             typer.echo("Error: 'database.db_path' contains unresolved '$WORK_DIR'. Check your project config.", err=True)
             raise typer.Exit(1)

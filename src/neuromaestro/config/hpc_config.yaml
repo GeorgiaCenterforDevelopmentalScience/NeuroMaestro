@@ -7,62 +7,44 @@ scheduler: slurm
 # Default resource settings applied to all profiles unless overridden.
 # Add a per-profile `partition` key to override for that profile only
 # (e.g. heavy_long on a bigmem partition).
+#
+# `array_limit` caps how many subjects of an array task run at once. It only
+# applies to tasks marked `array: true` in config.yaml. Override it in a profile
+# so heavy tasks stay within the node's memory while light ones run wide, or set
+# it to null there to leave that profile's arrays unthrottled.
 defaults:
   partition: "batch"
+  nodes: 1
+  ntasks: 1
+  cpus_per_task: 16
+  array_limit: 15
 
-# Resource profiles — each profile can override any default value.
-#
-# `array_limit` caps how many subjects of an array task run at once. Set it per
-# profile so heavy tasks stay within the node's memory while light ones run wide.
-# Omit it to leave the array unthrottled. It only applies to tasks marked
-# `array: true` in config.yaml.
+# Resource profiles: each sets its memory and time, and can override any default.
 resource_profiles:
   data_manage:
     memory: "2gb"
     time: "00:20:00"
-    nodes: 1
-    ntasks: 1
-    cpus_per_task: 16
-    array_limit: 15
 
   light_short:
     memory: "16gb"
     time: "04:00:00"
-    nodes: 1
-    ntasks: 1
-    cpus_per_task: 16
-    array_limit: 15
 
   standard:
     memory: "32gb"
     time: "20:00:00"
-    nodes: 1
-    ntasks: 1
-    cpus_per_task: 16
-    array_limit: 15
 
   standard_short:
     memory: "32gb"
     time: "08:00:00"
-    nodes: 1
-    ntasks: 1
-    cpus_per_task: 16
-    array_limit: 15
 
   heavy_long:
     memory: "64gb"
     time: "24:00:00"
-    nodes: 1
-    ntasks: 1
-    cpus_per_task: 16
-    array_limit: 15
 
-  # GPU example — uncomment and reference from a task's `profile` to request a GPU.
+  # GPU example: uncomment and reference from a task's `profile` to request a GPU.
   # gpu_standard:
   #   memory: "32gb"
   #   time: "12:00:00"
-  #   nodes: 1
-  #   ntasks: 1
   #   cpus_per_task: 8
   #   gres: "gpu:1"
   #   array_limit: 4

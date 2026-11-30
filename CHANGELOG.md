@@ -11,6 +11,7 @@
 
 ### Changed
 - Python 3.11 or newer is required, since Python 3.10 is no longer maintained.
+- Configs need less writing: the subject prefix, scripts folder and database location have defaults, and the shipped HPC profiles share their common settings.
 
 ---
 ## [1.0.0] – 2026-10-24

@@ -1280,6 +1280,17 @@ class TestArrayLimitComesFromTheProfile:
     def test_profile_without_a_limit_is_unthrottled(self):
         assert self._array_for("light_short") == "1-{num}"
 
+    def test_a_limit_in_defaults_applies_unless_the_profile_sets_null(self):
+        # the shipped config keeps its limit in defaults
+        profile = {"memory": "1gb", "time": "01:00:00"}
+        hpc = {**MOCK_HPC_CONFIG,
+               "defaults": {**MOCK_HPC_CONFIG["defaults"], "array_limit": 15},
+               "resource_profiles": {"inherits": profile, "unthrottled": {**profile, "array_limit": None}}}
+        with patch(PIPELINE_CONFIG_PATH, MOCK_CONFIG), patch(HPC_CONFIG_PATH, hpc):
+            from neuromaestro.pipeline.utils.hpc_utils import get_hpc_resources
+            assert get_hpc_resources({"profile": "inherits", "array": True}).array == "1-{num}%15"
+            assert get_hpc_resources({"profile": "unthrottled", "array": True}).array == "1-{num}"
+
     def test_no_stale_module_level_cache(self):
         import neuromaestro.pipeline.utils.hpc_utils as mod
         assert not hasattr(mod, "config"), "hpc_utils must not keep its own config copy"

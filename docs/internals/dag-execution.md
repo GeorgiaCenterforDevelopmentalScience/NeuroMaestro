@@ -25,7 +25,7 @@ neuromaestro run [flags]
  6. [--bids-prep or --mriqc individual|all, no --prep, unless --skip-bids-validation]
       └─ run BIDS validator on input_dir
     Parse --subjects → exit on an invalid ID, or (without --prep, unless --skip-bids-validation) on an ID with no {prefix}{id} entry in input_dir
- 7. Resolve db_path (expand $WORK_DIR in project config database.db_path)
+ 7. Resolve db_path (expand $WORK_DIR in project config database.db_path, default $WORK_DIR/database/pipeline_jobs.db)
  8. Create database directory
  9. log_pipeline_execution() → write pipeline_start event to JSONL → return execution_id
 10. [--resume] load per-project checks config → initialise OutputChecker

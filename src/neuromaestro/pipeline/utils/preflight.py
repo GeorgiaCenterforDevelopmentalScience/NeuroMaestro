@@ -103,8 +103,8 @@ class PreflightChecker:
     def check_schema(self) -> None:
         pc = self.project_config
 
-        # Required top-level keys in project config
-        for key in ("prefix", "scripts_dir", "envir_dir", "database", "tasks"):
+        # Required top-level keys (prefix, scripts_dir and database.db_path have defaults)
+        for key in ("envir_dir", "tasks"):
             if key not in pc:
                 self._err("schema", f"project config missing required key: '{key}'")
 
@@ -112,11 +112,6 @@ class PreflightChecker:
         envir_dir = pc.get("envir_dir") or {}
         if "container_dir" not in envir_dir:
             self._err("schema", "project config: envir_dir.container_dir is required")
-
-        # database.db_path
-        db_config = pc.get("database") or {}
-        if "db_path" not in db_config:
-            self._err("schema", "project config: database.db_path is required")
 
         # resource_profiles live in hpc_config.yaml
         global_profiles = set((self.hpc_config.get("resource_profiles") or {}).keys())

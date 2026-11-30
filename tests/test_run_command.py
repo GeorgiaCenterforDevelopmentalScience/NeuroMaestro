@@ -231,6 +231,49 @@ class TestPreflight:
 
 
 # ---------------------------------------------------------------------------
+# prefix, scripts_dir and database.db_path can be left out
+# ---------------------------------------------------------------------------
+
+class TestConfigDefaults:
+
+    @staticmethod
+    def _drop(*keys):
+        def change(config):
+            for key in keys:
+                config.pop(key)
+        return change
+
+    @staticmethod
+    def _first_wrapper(study):
+        return Path(study.sbatch.calls[0][-1]).read_text(encoding="utf-8")
+
+    def test_a_config_without_these_keys_passes_preflight_and_runs(self, study):
+        study.edit_project_config(self._drop("prefix", "scripts_dir", "database"))
+        result = study.invoke("--skip-bids-validation")
+        assert result.exit_code == 0, result.output
+        assert "[preflight] All checks passed." in result.output.splitlines()
+        assert len(study.sbatch.calls) == 2
+
+    def test_prefix_defaults_to_sub(self, study):
+        study.edit_project_config(self._drop("prefix"))
+        study.invoke(*QUICK)
+        assert "export PREFIX='sub-'" in self._first_wrapper(study)
+
+    def test_scripts_dir_defaults_to_the_scripts_init_copied(self, study):
+        study.edit_project_config(self._drop("scripts_dir"))
+        study.invoke(*QUICK)
+        script = (study.root / "study" / "scripts" / "unzip_rename.sh").resolve()
+        assert f'execute_wrapper "{script}"' in self._first_wrapper(study)
+
+    def test_database_defaults_to_work_without_the_project_name(self, study):
+        study.edit_project_config(self._drop("database"))
+        lines = study.invoke(*QUICK).output.splitlines()
+        db = f"{study.root / 'work'}/database/pipeline_jobs.db"
+        assert f"  python -m neuromaestro.pipeline.utils.job_db query_jobs --db-path {db}" in lines
+        assert f"export DB_PATH='{db}'" in self._first_wrapper(study)
+
+
+# ---------------------------------------------------------------------------
 # BIDS validation runs only for tasks that read BIDS input
 # ---------------------------------------------------------------------------
 
@@ -269,15 +312,12 @@ class TestFailures:
         start, end = study.records()
         assert (end["status"], end["error_msg"]) == ("FAILED", "scheduler down")
 
-    @pytest.mark.parametrize("change, message", [
-        (lambda c: c.update(prefix=""), "Error: 'prefix' not found in project config"),
-        (lambda c: c.pop("database"), "Error: 'database.db_path' not found in project config"),
-    ])
-    def test_project_config_errors_exit_before_submission(self, study, change, message):
-        study.edit_project_config(change)
+    def test_empty_prefix_exits_before_submission(self, study):
+        study.edit_project_config(lambda c: c.update(prefix=""))
         result = study.invoke(*QUICK)
         assert result.exit_code == 1
-        assert message in result.output.splitlines()
+        assert ("Error: 'prefix' in the project config is empty. Set it to the subject folder prefix, "
+                "or remove it to use 'sub-'.") in result.output.splitlines()
         assert study.sbatch.calls == []
 
     def test_unsafe_subject_id_exits_before_anything_is_recorded_or_submitted(self, study):

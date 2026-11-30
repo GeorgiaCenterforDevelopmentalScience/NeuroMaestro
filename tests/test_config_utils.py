@@ -303,6 +303,16 @@ class TestResolveScriptsDir:
         resolved = self._resolve("scripts", tmp_path / "study" / "config")
         assert (resolved / "unzip_rename.sh").is_file()
 
+    def test_without_scripts_dir_the_init_layout_is_used(self, tmp_path, monkeypatch):
+        from neuromaestro.pipeline.utils.config_utils import resolve_scripts_dir
+        from neuromaestro.pipeline.utils.init_utils import init_project_templates
+        init_project_templates(tmp_path / "study" / "config")
+        monkeypatch.chdir(tmp_path)
+        with patch(self.CONFIG_DIR_PATH, tmp_path / "study" / "config"):
+            resolved = resolve_scripts_dir({})
+        assert resolved == tmp_path / "study" / "scripts"
+        assert (resolved / "unzip_rename.sh").is_file()
+
     def test_relative_config_dir_still_gives_an_absolute_path(self, tmp_path, monkeypatch):
         from pathlib import Path
         monkeypatch.chdir(tmp_path)

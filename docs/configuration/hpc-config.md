@@ -32,31 +32,31 @@ Each task in `config.yaml` references a profile by name via the `profile:` field
 defaults  +  profile  →  final resources
 ```
 
-The `defaults` block provides a base for every profile. Any key present in the profile overrides the default for that submission only. This lets you set cluster-wide values (e.g. `partition: batch`) once and override them selectively per profile.
+The `defaults` block provides a base for every profile. Any key present in the profile overrides the default for that submission only. This lets you set cluster-wide values (e.g. `partition: batch`) once and override them selectively per profile. The shipped config keeps everything but `memory` and `time` in `defaults`:
 
 ```yaml
 defaults:
   partition: "batch"      # used by all profiles unless overridden
+  nodes: 1
+  ntasks: 1
+  cpus_per_task: 16
+  array_limit: 15
 
 resource_profiles:
   standard:
     memory: "32gb"
     time: "20:00:00"
-    nodes: 1
-    ntasks: 1
-    cpus_per_task: 16
-    # partition not listed → inherits "batch" from defaults
+    # the rest, partition included, comes from defaults
 
   heavy_long:
     memory: "64gb"
     time: "24:00:00"
-    nodes: 1
-    ntasks: 1
-    cpus_per_task: 16
     partition: "bigmem"   # overrides defaults.partition for this profile only
 ```
 
 ### Profile fields
+
+Every field can be set in the profile or in `defaults`. If a required field is set in neither, submission (and `--dry-run`) stops with an error naming the profile.
 
 | Field | Required | Description |
 |-------|----------|-------------|
@@ -66,9 +66,9 @@ resource_profiles:
 | `nodes` | Yes | Number of compute nodes. Almost always `1` for neuroimaging jobs. |
 | `ntasks` | Yes | Number of parallel tasks within a job. Almost always `1` (the wrapper launches one process per subject). |
 | `cpus_per_task` | Yes | CPU cores allocated per task. Becomes `--cpus-per-task`. Set to match the parallelism of the underlying tool (e.g. 16 for AFNI, 16 for fMRIPrep). |
-| `partition` | Yes (here or in `defaults`) | Queue/partition name. Overrides `defaults.partition` when set. If neither the profile nor `defaults` sets it, submission (and `--dry-run`) stops with an error naming the profile. The same holds for the other required fields. |
+| `partition` | Yes | Queue/partition name. A profile's own `partition` overrides `defaults.partition`. |
 | `gres` | No | Generic resources such as GPUs. Becomes `--gres` (e.g. `"gpu:1"` → `--gres=gpu:1`). |
-| `array_limit` | No | Caps how many subjects of an array task run at once. Becomes the `%N` in `--array=1-50%15`. Only applies to tasks marked `array: true` in `config.yaml`. Omit it to leave the array unthrottled, letting the scheduler run as many subjects as the queue allows. |
+| `array_limit` | No | Caps how many subjects of an array task run at once. Becomes the `%N` in `--array=1-50%15`. Only applies to tasks marked `array: true` in `config.yaml`. Set it on a profile to override the default, for example lower for a task that needs much memory, or to `null` to leave that profile's arrays unthrottled. Without a limit the scheduler runs as many subjects as the queue allows. |
 | `additional_args` | No | List of raw scheduler flags appended verbatim to the submission command. Use for cluster-specific flags not covered above (e.g. `--constraint=avx512`, `--account=mylab`). |
 
 ### Adding a new profile

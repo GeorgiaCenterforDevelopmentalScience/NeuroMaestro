@@ -71,7 +71,7 @@ class TestSchemaChecks:
         errors = [i for i in checker._issues if i.severity == "ERROR" and i.category == "schema"]
         assert errors == [], f"Unexpected schema errors: {errors}"
 
-    @pytest.mark.parametrize("missing_key", ["prefix", "scripts_dir", "envir_dir", "database", "tasks"])
+    @pytest.mark.parametrize("missing_key", ["envir_dir", "tasks"])
     def test_error_for_missing_required_key(self, missing_key, tmp_path):
         pc = {k: v for k, v in MOCK_PROJECT_CONFIG.items() if k != missing_key}
         checker = make_checker(project_config=pc, tmp_path=tmp_path)
@@ -86,12 +86,11 @@ class TestSchemaChecks:
         messages = [i.message for i in checker._issues if i.severity == "ERROR"]
         assert any("container_dir" in m for m in messages)
 
-    def test_error_when_db_path_missing(self, tmp_path):
-        pc = {**MOCK_PROJECT_CONFIG, "database": {}}
+    def test_keys_with_defaults_can_be_left_out(self, tmp_path):
+        pc = {k: v for k, v in MOCK_PROJECT_CONFIG.items() if k not in ("prefix", "scripts_dir", "database")}
         checker = make_checker(project_config=pc, tmp_path=tmp_path)
         checker.check_schema()
-        messages = [i.message for i in checker._issues if i.severity == "ERROR"]
-        assert any("db_path" in m for m in messages)
+        assert [i for i in checker._issues if i.severity == "ERROR"] == []
 
     # --- Tasks entry references --------------------------------------------
 

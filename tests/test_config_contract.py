@@ -129,8 +129,9 @@ class TestMockHpcConfigTracksTheRealConfig:
 
     def test_array_limits_are_positive_ints(self, real_hpc_config):
         # a string or 0 here would silently emit a broken "%" throttle
-        for name, profile in real_hpc_config["resource_profiles"].items():
-            limit = profile.get("array_limit")
+        sections = {"defaults": real_hpc_config["defaults"], **real_hpc_config["resource_profiles"]}
+        for name, section in sections.items():
+            limit = section.get("array_limit")
             if limit is not None:
                 assert isinstance(limit, int) and limit > 0, name
 
@@ -138,11 +139,9 @@ class TestMockHpcConfigTracksTheRealConfig:
 # ---------------------------------------------------------------------------
 # The shipped hpc_config.yaml, run through the real resolver
 #
-# MOCK_HPC_CONFIG deliberately leaves nodes/ntasks/cpus_per_task in `defaults`
-# so that the fallback merge in get_hpc_resources stays covered. The shipped
-# config takes the opposite shape — every profile carries its own copy — and
-# nothing executed that shape, so a profile missing a required key would only
-# surface as a KeyError on the cluster.
+# The mocks never load the shipped file, so a profile that its merge with
+# `defaults` leaves without a required key would otherwise surface only at
+# submission on the cluster.
 # ---------------------------------------------------------------------------
 
 class TestTheShippedHpcConfigResolves:

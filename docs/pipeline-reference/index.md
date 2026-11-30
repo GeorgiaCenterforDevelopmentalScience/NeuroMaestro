@@ -75,9 +75,8 @@ The following are checked:
 
 | Category | What is checked |
 |----------|----------------|
-| `schema` | Required top-level keys present in project config: `prefix`, `scripts_dir`, `envir_dir`, `database`, `tasks` |
+| `schema` | Required top-level keys present in project config: `envir_dir`, `tasks` |
 | `schema` | `envir_dir.container_dir` is defined |
-| `schema` | `database.db_path` is defined |
 | `schema` | Each task name under `tasks:` exists in global `config.yaml` |
 | `schema` | Each task's resource `profile`, in global `config.yaml` and wherever the project config overrides it, exists in `hpc_config.yaml` |
 | `schema` | Each `environ` module listed under a task, as a list or a single name, is defined in `modules:` in the project config |

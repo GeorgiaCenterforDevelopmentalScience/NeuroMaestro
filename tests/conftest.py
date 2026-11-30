@@ -9,7 +9,7 @@ import pytest
 
 MOCK_HPC_CONFIG = {
     "scheduler": "slurm",
-    # Unlike the shipped config, these stay in defaults to cover the fallback merge
+    # As in the shipped config, these sit in defaults, which covers the fallback merge
     "defaults": {
         "partition": "batch",
         "nodes": 1,
