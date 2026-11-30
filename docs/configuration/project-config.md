@@ -199,6 +199,8 @@ Common per-task fields:
 | `blur_size` | Smoothing kernel FWHM in mm |
 | `censor_motion` | Motion threshold for censoring (mm) |
 | `censor_outliers` | Outlier voxel fraction threshold |
+| `input_fingerprint` | Overrides the project's [`input_fingerprint`](#input-fingerprint) for this task. Not exported |
+| `input_fingerprint_paths` | Inputs from outside `$INPUT_DIR` to fingerprint, see [`input_fingerprint`](#input-fingerprint). Not exported |
 
 :::{important}
 **All fields except the structural ones listed in step 4 below are exported as `$UPPERCASE` environment variables in the wrapper script and are accessible inside your shell scripts.** List values are joined with spaces. Nested mappings are skipped with a warning.
@@ -207,6 +209,47 @@ Common per-task fields:
 :::{note}
 Apart from `envir_dir.container_dir`, which `run` requires, the field names under `envir_dir:` and `tasks:` are not hardcoded. You can add or rename them freely, within the reserved names listed in the warning below. Every key you define becomes a `$UPPERCASE` variable available in your analysis scripts. The pipeline does not care what you call them. It just uppercases every key and exports it. Your scripts are responsible for using the variable names that match what you put in the config.
 :::
+
+(input-fingerprint)=
+### `input_fingerprint`
+Each job records a fingerprint of its input files when it starts on the compute node, so that a file changed in place after the job ran can be found later. The record covers the subject's folder under the job's `$INPUT_DIR` (`<prefix><subject>/`, or every subject of the job for a group task) and the `*.json` files at the top of `$INPUT_DIR`, which BIDS inheritance applies to every subject.
+
+| Value | What each job records | Cost |
+|-------|-----------------------|------|
+| `stat` (default) | Size, modification time, change time and inode of every file | A fraction of a second |
+| `hash` | The same, plus a SHA-256 of every file's content | Reads every input file once more at job start |
+| `off` | Nothing | None |
+
+Set it at the top of the project config, and override it for single tasks under `tasks.<name>`:
+
+```yaml
+input_fingerprint: stat
+
+tasks:
+  rest_preprocess:
+    input_fingerprint: hash    # hash the raw data this task reads
+  emomatching_postprocess:
+    input_fingerprint: stat    # a group task reads every subject, keep it cheap
+```
+
+Inputs from outside `$INPUT_DIR` are added per task with `input_fingerprint_paths`, a list of files or folders. A folder is taken whole, and `*` and `**` match as in a shell. `{subject}`, `{prefix}` and `{session}` are filled in as in the output checks, `$VARIABLES` are those of the job (the `envir_dir` paths and the task parameters), and a relative path is taken from `$INPUT_DIR`:
+
+```yaml
+tasks:
+  emomatching_preprocess:
+    input_fingerprint_paths:
+      - "$STIMULUS_DIR/{prefix}{subject}"
+      - "$OUTPUT_DIR/{prefix}{subject}/sswarp2/T1_results"
+      - "$TEMPLATE_DIR/$TEMPLATE"
+  rest_preprocess:
+    input_fingerprint_paths:
+      - "$CONTAINER_DIR/$CONTAINER"
+  recon:
+    input_fingerprint_paths:
+      - "ses-{session}/{prefix}{subject}"    # raw data stored session first
+```
+
+The files are only read, never locked or changed. A path that matches nothing is listed in the job log. If the fingerprint cannot be taken, the job log says so and the job runs as usual. With `hash`, the reading time counts toward the job's wall time.
 
 ## How `tasks` and `modules` Relate
 
@@ -272,6 +315,7 @@ export LOG_DIR='/work/cglab/BRANCH/work/branch/log'
 export DB_PATH='/work/cglab/BRANCH/work/database/pipeline_jobs.db'
 export TASK_NAME='cards_preprocess'
 export SCRIPT_DIR='/path/to/site-packages/neuromaestro/pipeline'
+export INPUT_FINGERPRINT='stat'
 export EXECUTION_ID='12'
 
 # Global Python (for database logging)
@@ -323,7 +367,7 @@ execute_wrapper "/path/to/scripts/branch/afni_cards_preprocessing.sh"
 
 *Values are passed through literally.* They are written into the wrapper in single quotes, so a value containing `$VAR`, a backtick or `$(...)` reaches your script exactly as written rather than being expanded on the compute node. If you need something evaluated at run time, put it in `global_python` or `modules` instead: those are command lists and still expand normally.
 
-*A few key names are reserved.* Every key is upper-cased, so a key named `path` would become `export PATH=...` and leave the job unable to find any command. Submission fails with an error if a key maps to `PATH`, `HOME`, `SHELL`, `PWD`, `OLDPWD` or `IFS`, or to a variable the wrapper sets itself: `SUBJECTS`, `SUBJECT_ID`, `SUBJECTS_ARRAY`, `NUM_SUBJECTS`, `INPUT_DIR`, `OUTPUT_DIR`, `WORK_DIR`, `LOG_DIR`, `SUB_LOG_DIR`, `LOG_PATH`, `DB_PATH`, `TASK_NAME`, `SCRIPT_DIR`, `EXECUTION_ID` or `ENV_FILE`. Rename it, for example to `tool_path`. A key that is not a valid shell variable name once upper-cased (anything but letters, digits and underscores, or a leading digit, as in `my-param` or `voxel.size`) is rejected the same way. Under `envir_dir`, keys named `session`, `prefix` or `project` are silently replaced by the values of the current run. Other environment variables are yours to set: a key named `lc_all` or `pythonpath` is accepted, since a task may legitimately need to override those.
+*A few key names are reserved.* Every key is upper-cased, so a key named `path` would become `export PATH=...` and leave the job unable to find any command. Submission fails with an error if a key maps to `PATH`, `HOME`, `SHELL`, `PWD`, `OLDPWD` or `IFS`, or to a variable the wrapper sets itself: `SUBJECTS`, `SUBJECT_ID`, `SUBJECTS_ARRAY`, `NUM_SUBJECTS`, `INPUT_DIR`, `OUTPUT_DIR`, `WORK_DIR`, `LOG_DIR`, `SUB_LOG_DIR`, `LOG_PATH`, `DB_PATH`, `TASK_NAME`, `SCRIPT_DIR`, `EXECUTION_ID`, `ENV_FILE`, `INPUT_FINGERPRINT` or `INPUT_FINGERPRINT_PATHS`. Rename it, for example to `tool_path`. A key that is not a valid shell variable name once upper-cased (anything but letters, digits and underscores, or a leading digit, as in `my-param` or `voxel.size`) is rejected the same way. Under `envir_dir`, keys named `session`, `prefix` or `project` are silently replaced by the values of the current run. Other environment variables are yours to set: a key named `lc_all` or `pythonpath` is accepted, since a task may legitimately need to override those.
 :::
 
 ### 3. Your analysis script uses those variables
@@ -349,7 +393,7 @@ afni_proc.py \
 
 ### 4. Adding a custom parameter
 
-Any key you add under `tasks.<name>` that is not a structural field (`name`, `scripts`, `profile`, `array`, `input_from`, `output_pattern`, `environ`) is automatically exported as `$UPPERCASE` with no code changes needed. So is `container` (as `$CONTAINER`), and so are the non-structural keys inherited from `config.yaml` (`stage`, `multi_stage`). For example:
+Any key you add under `tasks.<name>` that is not a structural field (`name`, `scripts`, `profile`, `array`, `input_from`, `output_pattern`, `environ`, `input_fingerprint`, `input_fingerprint_paths`) is automatically exported as `$UPPERCASE` with no code changes needed. So is `container` (as `$CONTAINER`), and so are the non-structural keys inherited from `config.yaml` (`stage`, `multi_stage`). For example:
 
 ```yaml
 tasks:

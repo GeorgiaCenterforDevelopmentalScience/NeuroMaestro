@@ -2,6 +2,8 @@
 
 import sqlite3
 from datetime import datetime
+import glob
+import hashlib
 import os
 import json
 import time
@@ -198,6 +200,137 @@ def _find_job_log(json_dir: str, job_id: Optional[str], subject: str,
     return None
 
 
+FINGERPRINT_MODES = ("stat", "hash", "off")
+
+# Relative to the job's INPUT_DIR: the subject's folder and the dataset-level sidecars it inherits
+DEFAULT_INPUT_PATTERNS = ("{prefix}{subject}", "*.json")
+
+
+def normalize_fingerprint_mode(value):
+    """YAML reads an unquoted `off` as False."""
+    return "off" if value is False else value
+
+
+def expand_input_patterns(patterns, subjects, prefix="", session=""):
+    """Fill in the job's environment variables and placeholders, once per subject where {subject} appears."""
+    expanded = {}
+    for pattern in patterns:
+        pattern = os.path.expandvars(pattern).replace("{prefix}", prefix or "").replace("{session}", session or "")
+        for subject in (subjects if "{subject}" in pattern else [None]):
+            expanded[pattern if subject is None else pattern.replace("{subject}", subject)] = None
+    return list(expanded)
+
+
+def collect_input_files(root, patterns):
+    """Files the patterns match under root, a matched directory taken whole, and the patterns that matched nothing."""
+    files, unmatched = set(), []
+    for pattern in patterns:
+        full = pattern if os.path.isabs(pattern) else os.path.join(glob.escape(root), pattern)
+        matches = glob.glob(full, recursive=True)
+        if not matches:
+            unmatched.append(pattern)
+        for match in matches:
+            if os.path.isdir(match):
+                for directory, _dirs, names in os.walk(match):
+                    files.update(os.path.normpath(os.path.join(directory, n)) for n in names)
+            else:
+                files.add(os.path.normpath(match))
+    return sorted(files), unmatched
+
+
+def _relative_to(path, root):
+    prefix = root.rstrip(os.sep) + os.sep
+    return path[len(prefix):].replace(os.sep, "/") if path.startswith(prefix) else path
+
+
+def _sha256(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _os_error(e: OSError) -> str:
+    return f"{type(e).__name__}: {e.strerror or e}"
+
+
+def fingerprint_file(path, mode="stat"):
+    """Size, mtime, ctime and inode of one file, plus its sha256 in hash mode."""
+    try:
+        st = os.stat(path)
+    except OSError as e:
+        return {"error": _os_error(e)}
+    entry = {"size": st.st_size, "mtime_ns": st.st_mtime_ns,
+             "ctime_ns": st.st_ctime_ns, "inode": st.st_ino}
+    if mode == "hash":
+        try:
+            entry["sha256"] = _sha256(path)
+        except OSError as e:
+            entry["error"] = _os_error(e)
+    return entry
+
+
+def fingerprint_inputs(input_dir, subjects, prefix="", session="", mode="stat", extra_patterns=()):
+    """The `inputs` event of one job: every file in its input scope with its fingerprint."""
+    started = time.monotonic()
+    root = os.path.normpath(os.path.abspath(input_dir))
+    patterns = expand_input_patterns([*DEFAULT_INPUT_PATTERNS, *extra_patterns], subjects, prefix, session)
+    paths, unmatched = collect_input_files(root, patterns)
+    files = [{"path": _relative_to(p, root), **fingerprint_file(p, mode)} for p in paths]
+    return {
+        "event": "inputs",
+        "timestamp": datetime.now().isoformat(),
+        "mode": mode,
+        "root": root,
+        "patterns": patterns,
+        "unmatched": unmatched,
+        "n_files": len(files),
+        "total_bytes": sum(f.get("size", 0) for f in files),
+        "elapsed_s": round(time.monotonic() - started, 3),
+        "files": files,
+    }
+
+
+def _report_input_fingerprint(event):
+    if event.get("error"):
+        typer.echo(f"WARNING: input fingerprint failed: {event['error']}", err=True)
+        return
+    typer.echo(f"Input fingerprint ({event['mode']}): {event['n_files']} files, "
+               f"{event['total_bytes'] / 1e9:.2f} GB, {event['elapsed_s']:.2f} s")
+    unmatched = event["unmatched"]
+    if unmatched:
+        shown = ", ".join(unmatched[:3]) + (" ..." if len(unmatched) > 3 else "")
+        typer.echo(f"  No files matched {len(unmatched)} pattern(s): {shown}")
+    unreadable = [f for f in event["files"] if f.get("error")]
+    if unreadable:
+        typer.echo(f"WARNING: input fingerprint could not read {len(unreadable)} file(s), "
+                   f"e.g. {unreadable[0]['path']} ({unreadable[0]['error']})", err=True)
+
+
+def _append_input_fingerprint(json_file, input_dir, subjects, prefix, session, mode, fingerprint_paths):
+    """Append the job's `inputs` event. Failing here is reported but never stops the job."""
+    if mode not in FINGERPRINT_MODES:
+        typer.echo(f"WARNING: unknown input fingerprint mode '{mode}', using 'stat'", err=True)
+        mode = "stat"
+    try:
+        extra = json.loads(fingerprint_paths) if fingerprint_paths else []
+        event = fingerprint_inputs(input_dir, subjects, prefix, session, mode, extra)
+    except Exception as e:
+        event = {"event": "inputs", "timestamp": datetime.now().isoformat(), "mode": mode,
+                 "root": input_dir, "n_files": 0, "total_bytes": 0, "files": [],
+                 "error": f"{type(e).__name__}: {e}"}
+    try:
+        with open(json_file, 'a') as f:
+            f.write(json.dumps(event) + '\n')
+            f.flush()
+            os.fsync(f.fileno())
+    except Exception as e:
+        typer.echo(f"WARNING: could not record the input fingerprint: {e}", err=True)
+        return
+    _report_input_fingerprint(event)
+
+
 @app.command("log_start")
 @app.command("log_job_start")
 def log_job_start(
@@ -208,9 +341,14 @@ def log_job_start(
     job_id: Optional[str] = None,
     node_list: Optional[str] = None,
     execution_id: Optional[int] = None,
-    db_path: str = "pipeline_jobs.db"
+    db_path: str = "pipeline_jobs.db",
+    input_dir: Optional[str] = None,
+    fingerprint: str = "stat",
+    fingerprint_paths: Optional[str] = None,
+    subjects: Optional[str] = None,
+    prefix: str = "",
 ):
-    """Log job start to JSON file"""
+    """Log job start to JSON file, followed by the fingerprint of the job's input files"""
     try:
         # Setup JSON directory
         db_dir = os.path.dirname(db_path)
@@ -241,6 +379,11 @@ def log_job_start(
     except Exception as e:
         typer.echo(f"Error logging job start: {e}", err=True)
         raise typer.Exit(1)
+
+    # after the start record, so a failure here cannot cost the job its database entry
+    if input_dir and fingerprint != "off":
+        _append_input_fingerprint(json_file, input_dir, (subjects or "").split() or [subject],
+                                  prefix, session or "", fingerprint, fingerprint_paths)
 
 @app.command("log_end")
 @app.command("log_job_end")

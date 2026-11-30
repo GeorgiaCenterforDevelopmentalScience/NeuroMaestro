@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import subprocess
@@ -11,6 +12,7 @@ import yaml
 
 from .config_utils import get_config_dir, resolve_scripts_dir
 from .detect_subjects import subject_id_error
+from .job_db import FINGERPRINT_MODES, normalize_fingerprint_mode
 
 hpc_config: Optional[dict] = None
 
@@ -30,6 +32,7 @@ WRAPPER_ENV_NAMES = {
     "INPUT_DIR", "OUTPUT_DIR", "WORK_DIR",
     "LOG_DIR", "SUB_LOG_DIR", "LOG_PATH",
     "DB_PATH", "TASK_NAME", "SCRIPT_DIR", "EXECUTION_ID", "ENV_FILE",
+    "INPUT_FINGERPRINT", "INPUT_FINGERPRINT_PATHS",
 }
 
 
@@ -65,6 +68,21 @@ def _env_name(key, label: str) -> str:
             "Rename it, or the job environment will be corrupted."
         )
     return name
+
+
+def _input_fingerprint_settings(task_config: Optional[Dict[str, Any]],
+                                project_config: Optional[Dict[str, Any]]) -> Tuple[str, List[str]]:
+    """The task's fingerprint mode (task, then project, then stat) and its extra input paths."""
+    task_config, project_config = task_config or {}, project_config or {}
+    mode = task_config.get("input_fingerprint")
+    if mode is None:
+        mode = project_config.get("input_fingerprint")
+    mode = "stat" if mode is None else normalize_fingerprint_mode(mode)
+    if mode not in FINGERPRINT_MODES:
+        raise ValueError(
+            f"input_fingerprint '{mode}' is not one of: {', '.join(FINGERPRINT_MODES)}."
+        )
+    return mode, list(task_config.get("input_fingerprint_paths") or [])
 
 
 def _ensure_hpc_config() -> dict:
@@ -690,7 +708,8 @@ def create_wrapper_script(
     # Prepare task parameters
     task_params_str = ""
     if task_config:
-        excluded_keys = {'name', 'environ', 'input_from', 'scripts', 'profile', 'array', 'output_pattern'}
+        excluded_keys = {'name', 'environ', 'input_from', 'scripts', 'profile', 'array', 'output_pattern',
+                         'input_fingerprint', 'input_fingerprint_paths'}
         task_params = []
         for key, value in task_config.items():
             if key in excluded_keys:
@@ -714,7 +733,8 @@ def create_wrapper_script(
     # pipeline/ dir: used by bash wrapper to locate utils/wrapper_functions.sh
     pipeline_root = Path(__file__).parent.parent
 
-    basic_paths_str = "\n".join([
+    fingerprint_mode, fingerprint_paths = _input_fingerprint_settings(task_config, project_config)
+    basic_paths = [
         _export_line("SUBJECTS", " ".join(subjects_list)),
         _export_line("INPUT_DIR", input_dir),
         _export_line("OUTPUT_DIR", output_dir),
@@ -724,7 +744,12 @@ def create_wrapper_script(
         _export_line("DB_PATH", db_path),
         _export_line("TASK_NAME", task_name),
         _export_line("SCRIPT_DIR", pipeline_root),
-    ])
+        _export_line("INPUT_FINGERPRINT", fingerprint_mode),
+    ]
+    if fingerprint_paths:
+        # expanded on the compute node, where the job's variables are set
+        basic_paths.append(_export_line("INPUT_FINGERPRINT_PATHS", json.dumps(fingerprint_paths)))
+    basic_paths_str = "\n".join(basic_paths)
 
     # Write minimal wrapper script
     with open(wrapper_path, 'w') as f:

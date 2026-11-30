@@ -292,3 +292,54 @@ class TestPrintPreflightReport:
         out = capsys.readouterr().out
         assert "No blocking errors" in out
         assert "must be resolved" not in out
+
+
+class TestInputFingerprintKeys:
+
+    @staticmethod
+    def _errors(project_config=None, global_config=None):
+        checker = make_checker(project_config=project_config, global_config=global_config)
+        checker.check_schema()
+        return [i.message for i in checker._issues if i.severity == "ERROR"]
+
+    @staticmethod
+    def _project(**top):
+        pc = copy.deepcopy(MOCK_PROJECT_CONFIG)
+        pc.update(top)
+        return pc
+
+    def test_valid_settings_pass(self):
+        pc = self._project(input_fingerprint="hash")
+        pc["tasks"]["rest_preprocess"].update(input_fingerprint="stat",
+                                              input_fingerprint_paths=["$CONTAINER_DIR/$CONTAINER"])
+        assert self._errors(pc) == []
+
+    def test_unquoted_off_is_valid(self):
+        assert self._errors(self._project(**yaml.safe_load("input_fingerprint: off"))) == []
+
+    @pytest.mark.parametrize("where", ["project", "task"])
+    def test_unknown_mode_is_an_error(self, where):
+        pc = self._project()
+        target = pc if where == "project" else pc["tasks"]["rest_preprocess"]
+        target["input_fingerprint"] = "sha512"
+        assert any("input_fingerprint must be one of stat, hash, off, not 'sha512'" in e
+                   for e in self._errors(pc))
+
+    @pytest.mark.parametrize("paths", ["$CONTAINER_DIR/$CONTAINER", [1], [""], {"a": "b"}])
+    def test_paths_must_be_a_list_of_paths(self, paths):
+        pc = self._project()
+        pc["tasks"]["rest_preprocess"]["input_fingerprint_paths"] = paths
+        assert any("tasks.rest_preprocess: input_fingerprint_paths must be a list of paths" in e
+                   for e in self._errors(pc))
+
+    def test_paths_at_the_top_level_are_an_error(self):
+        errors = self._errors(self._project(input_fingerprint_paths=["x"]))
+        assert any("project config: input_fingerprint_paths is set per task" in e for e in errors)
+
+    def test_setting_in_the_global_config_is_checked(self):
+        gc = copy.deepcopy(MOCK_CONFIG)
+        task = next(t for tasks in gc.values() if isinstance(tasks, list)
+                    for t in tasks if isinstance(t, dict))
+        task["input_fingerprint"] = "sha512"
+        assert any(f"global config.yaml: task '{task['name']}'" in e
+                   for e in self._errors(global_config=gc))

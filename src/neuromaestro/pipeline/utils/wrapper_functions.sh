@@ -256,7 +256,12 @@ execute_script_with_logging() {
     echo "SLURM Job ID: ${full_job_id:-N/A}" | tee -a "$LOG_PATH"
     echo "===========================================" | tee -a "$LOG_PATH"
     
-    # Log start to JSON
+    # A group job reads every subject it was given, an array task only its own
+    local fingerprint_subjects="$subject"
+    [ -z "$ARRAY_INDEX" ] && fingerprint_subjects="${SUBJECTS:-$subject}"
+
+    # Log start to JSON, then the fingerprint of the input files.
+    # Wrappers written before fingerprints existed export no INPUT_FINGERPRINT.
     python3 "$SCRIPT_DIR/utils/job_db.py" log_start \
         "$subject" "$task_name" \
         --log-file-path "$LOG_PATH" \
@@ -264,6 +269,11 @@ execute_script_with_logging() {
         --node-list "$SLURM_JOB_NODELIST" \
         --session "${SESSION:-}" \
         ${EXECUTION_ID:+--execution-id "$EXECUTION_ID"} \
+        --input-dir "$INPUT_DIR" \
+        --prefix "${PREFIX:-}" \
+        --subjects "$fingerprint_subjects" \
+        --fingerprint "${INPUT_FINGERPRINT:-stat}" \
+        ${INPUT_FINGERPRINT_PATHS:+--fingerprint-paths "$INPUT_FINGERPRINT_PATHS"} \
         --db-path "$DB_PATH" 2>&1 | tee -a "$LOG_PATH"
     warn_if_failed "${PIPESTATUS[0]}" "log job start"
 

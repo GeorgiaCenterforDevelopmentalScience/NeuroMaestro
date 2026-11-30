@@ -202,6 +202,44 @@ class TestJobDbArguments:
         assert all("--job-id 1234[3].pbs " in c for c in calls)
 
 
+class TestFingerprintArguments:
+
+    def _start_args(self, tmp_path, **env):
+        script = tmp_path / "task.sh"
+        script.write_text("exit 0\n")
+        args_file = tmp_path / "start_args.txt"
+        # one argument per line, for the log_start call only
+        stub = ('python3() { [ "$2" = log_start ] && printf "%s\\n" "$@" > "'
+                + args_file.as_posix() + '"; return 0; }\n')
+        run_bash(stub + f'LOG_PATH="{(tmp_path / "job.log").as_posix()}"\n'
+                 + f'execute_script_with_logging "{script.as_posix()}" 001 rest', env=env)
+        return args_file.read_text().splitlines()
+
+    @staticmethod
+    def _value(args, option):
+        return args[args.index(option) + 1]
+
+    def test_settings_reach_log_start(self, tmp_path):
+        paths = '["$STIMULUS_DIR/{prefix}{subject}"]'
+        args = self._start_args(tmp_path, INPUT_DIR="/data/bids", PREFIX="sub-", SLURM_ARRAY_TASK_ID="1",
+                                SUBJECTS="001 002", INPUT_FINGERPRINT="hash",
+                                INPUT_FINGERPRINT_PATHS=paths)
+        assert self._value(args, "--input-dir") == "/data/bids"
+        assert self._value(args, "--prefix") == "sub-"
+        assert self._value(args, "--fingerprint") == "hash"
+        assert self._value(args, "--fingerprint-paths") == paths
+        assert self._value(args, "--subjects") == "001"
+
+    def test_group_job_passes_every_subject(self, tmp_path):
+        args = self._start_args(tmp_path, INPUT_DIR="/data/bids", SUBJECTS="001 002 003")
+        assert self._value(args, "--subjects") == "001 002 003"
+
+    def test_wrapper_from_before_fingerprints_defaults_to_stat(self, tmp_path):
+        args = self._start_args(tmp_path, INPUT_DIR="/data/bids")
+        assert self._value(args, "--fingerprint") == "stat"
+        assert "--fingerprint-paths" not in args
+
+
 class TestEnvFile:
 
     def test_env_file_is_removed_after_sourcing(self, tmp_path):

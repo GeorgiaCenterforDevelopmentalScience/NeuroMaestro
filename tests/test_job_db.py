@@ -9,11 +9,15 @@ Tests for pipeline/utils/job_db.py:
   - update_pipeline_execution: appends update record; silent when file missing
   - log_command_output: truncates stdout/stderr to last 50 lines
   - query_pipeline_executions / query_jobs: filter logic on a pre-populated SQLite
+  - input fingerprints: pattern expansion, the `inputs` event after the start record
 """
 
+import hashlib
+import importlib
 import json
 import os
 import sqlite3
+import sys
 import pytest
 import typer
 from pathlib import Path
@@ -27,6 +31,7 @@ from neuromaestro.pipeline.utils.job_db import (
     log_command_output,
     query_pipeline_executions,
     query_jobs,
+    expand_input_patterns,
 )
 
 
@@ -638,3 +643,197 @@ class TestQueryOutput:
         db = str(tmp_path / "jobs.db")
         self._insert(db, "pipeline_executions", [])
         assert self._cli("query_pipeline_executions", "--db-path", db) == ["No matching records found"]
+
+
+# ---------------------------------------------------------------------------
+# Input fingerprints
+# ---------------------------------------------------------------------------
+
+class TestInputPatterns:
+
+    def test_placeholders_and_job_variables_are_filled(self, monkeypatch):
+        monkeypatch.setenv("STIMULUS_DIR", "/stim")
+        assert expand_input_patterns(["$STIMULUS_DIR/{prefix}{subject}/ses-{session}"],
+                                     ["001"], "sub-", "01") == ["/stim/sub-001/ses-01"]
+
+    def test_braced_variable_is_not_taken_for_a_placeholder(self, monkeypatch):
+        monkeypatch.setenv("STIMULUS_DIR", "/stim")
+        assert expand_input_patterns(["${STIMULUS_DIR}/{subject}"], ["001"]) == ["/stim/001"]
+
+    def test_group_job_gets_one_pattern_per_subject(self):
+        assert expand_input_patterns(["{prefix}{subject}", "*.json"], ["001", "002"], "sub-") == [
+            "sub-001", "sub-002", "*.json"]
+
+    def test_unset_variable_is_left_as_written(self, monkeypatch):
+        monkeypatch.delenv("NM_TEST_UNSET", raising=False)
+        assert expand_input_patterns(["$NM_TEST_UNSET/x"], ["001"]) == ["$NM_TEST_UNSET/x"]
+
+    def test_repeated_patterns_are_kept_once(self):
+        assert expand_input_patterns(["{prefix}{subject}", "sub-001"], ["001"], "sub-") == ["sub-001"]
+
+
+@pytest.fixture
+def bids(tmp_path):
+    root = tmp_path / "BIDS"
+    files = {
+        "sub-001/anat/sub-001_T1w.nii.gz": b"t1-001",
+        "sub-001/func/sub-001_task-rest_bold.nii.gz": b"bold-001",
+        "sub-002/anat/sub-002_T1w.nii.gz": b"t1-002",
+        "dataset_description.json": b"{}",
+        "task-rest_bold.json": b'{"RepetitionTime": 2}',
+        "participants.tsv": b"participant_id\n",
+    }
+    for rel, content in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_bytes(content)
+    return root
+
+
+def _job_events(db_path, task="rest"):
+    [log] = (Path(db_path).parent / "json" / task).glob("*.jsonl")
+    return [json.loads(line) for line in log.read_text().splitlines() if line.strip()]
+
+
+class TestInputFingerprint:
+
+    @staticmethod
+    def _start(tmp_path, bids, subject="001", **kwargs):
+        db_path = str(tmp_path / "db" / "pipeline_jobs.db")
+        log_job_start(subject, "rest", session="01", job_id="7_1", db_path=db_path,
+                      input_dir=str(bids), prefix="sub-", **kwargs)
+        return db_path
+
+    @staticmethod
+    def _paths(event):
+        return {f["path"] for f in event["files"]}
+
+    def test_start_record_stays_first(self, tmp_path, bids):
+        events = _job_events(self._start(tmp_path, bids))
+        assert [e["event"] for e in events] == ["start", "inputs"]
+
+    def test_subject_folder_and_dataset_sidecars(self, tmp_path, bids):
+        _start, inputs = _job_events(self._start(tmp_path, bids))
+        expected = {"sub-001/anat/sub-001_T1w.nii.gz", "sub-001/func/sub-001_task-rest_bold.nii.gz",
+                    "dataset_description.json", "task-rest_bold.json"}
+        assert self._paths(inputs) == expected
+        assert inputs["root"] == str(bids)
+        assert inputs["n_files"] == 4
+        assert inputs["total_bytes"] == sum((bids / p).stat().st_size for p in expected)
+
+    def test_stat_fields_match_the_file(self, tmp_path, bids):
+        _start, inputs = _job_events(self._start(tmp_path, bids))
+        entry = next(f for f in inputs["files"] if f["path"] == "task-rest_bold.json")
+        st = os.stat(bids / "task-rest_bold.json")
+        assert entry == {"path": "task-rest_bold.json", "size": st.st_size, "mtime_ns": st.st_mtime_ns,
+                         "ctime_ns": st.st_ctime_ns, "inode": st.st_ino}
+
+    def test_hash_mode_adds_sha256(self, tmp_path, bids):
+        _start, inputs = _job_events(self._start(tmp_path, bids, fingerprint="hash"))
+        entry = next(f for f in inputs["files"] if f["path"] == "task-rest_bold.json")
+        assert entry["sha256"] == hashlib.sha256((bids / "task-rest_bold.json").read_bytes()).hexdigest()
+        assert inputs["mode"] == "hash"
+
+    def test_off_records_nothing(self, tmp_path, bids):
+        events = _job_events(self._start(tmp_path, bids, fingerprint="off"))
+        assert [e["event"] for e in events] == ["start"]
+
+    def test_without_an_input_dir_nothing_is_recorded(self, tmp_path):
+        db_path = str(tmp_path / "db" / "pipeline_jobs.db")
+        log_job_start("001", "rest", job_id="7_1", db_path=db_path)
+        assert [e["event"] for e in _job_events(db_path)] == ["start"]
+
+    def test_group_job_covers_every_subject(self, tmp_path, bids):
+        _start, inputs = _job_events(self._start(tmp_path, bids, subjects="001 002"))
+        assert "sub-002/anat/sub-002_T1w.nii.gz" in self._paths(inputs)
+
+    def test_extra_path_outside_the_input_dir(self, tmp_path, bids, monkeypatch):
+        stim = tmp_path / "stimuli" / "sub-001"
+        stim.mkdir(parents=True)
+        (stim / "rest_onsets.1D").write_text("0 30 60\n")
+        monkeypatch.setenv("STIMULUS_DIR", str(tmp_path / "stimuli"))
+        _start, inputs = _job_events(self._start(
+            tmp_path, bids, fingerprint_paths=json.dumps(["$STIMULUS_DIR/{prefix}{subject}"])))
+        assert str(stim / "rest_onsets.1D") in self._paths(inputs)
+        # recorded expanded: the variable is not set where the record is read later
+        assert inputs["patterns"][-1] == str(tmp_path / "stimuli") + "/sub-001"
+
+    def test_relative_extra_path_is_taken_from_the_input_dir(self, tmp_path, bids):
+        raw = bids / "ses-01" / "sub-001"
+        raw.mkdir(parents=True)
+        (raw / "dicom.zip").write_bytes(b"zip")
+        _start, inputs = _job_events(self._start(
+            tmp_path, bids, fingerprint_paths=json.dumps(["ses-{session}/{prefix}{subject}"])))
+        assert "ses-01/sub-001/dicom.zip" in self._paths(inputs)
+
+    def test_missing_subject_folder_is_a_note_not_an_error(self, tmp_path, bids, capsys):
+        _start, inputs = _job_events(self._start(tmp_path, bids, subject="009"))
+        assert inputs["unmatched"] == ["sub-009"]
+        assert self._paths(inputs) == {"dataset_description.json", "task-rest_bold.json"}
+        assert "No files matched 1 pattern(s): sub-009" in capsys.readouterr().out
+
+    def test_summary_line_goes_to_the_job_log(self, tmp_path, bids, capsys):
+        self._start(tmp_path, bids)
+        assert "Input fingerprint (stat): 4 files" in capsys.readouterr().out
+
+    def test_failure_is_recorded_and_the_job_goes_on(self, tmp_path, bids, monkeypatch, capsys):
+        job_db = importlib.import_module("neuromaestro.pipeline.utils.job_db")
+
+        def broken(*args, **kwargs):
+            raise RuntimeError("disk on fire")
+
+        monkeypatch.setattr(job_db, "fingerprint_inputs", broken)
+        start, inputs = _job_events(self._start(tmp_path, bids))
+        assert start["event"] == "start"
+        assert inputs["error"] == "RuntimeError: disk on fire"
+        assert inputs["files"] == []
+        assert "WARNING: input fingerprint failed" in capsys.readouterr().err
+
+    def test_unreadable_file_keeps_its_stat(self, tmp_path, bids, monkeypatch):
+        job_db = importlib.import_module("neuromaestro.pipeline.utils.job_db")
+
+        def denied(path):
+            raise PermissionError(13, "Permission denied")
+
+        monkeypatch.setattr(job_db, "_sha256", denied)
+        _start, inputs = _job_events(self._start(tmp_path, bids, fingerprint="hash"))
+        entry = next(f for f in inputs["files"] if f["path"] == "dataset_description.json")
+        assert entry["size"] == 2
+        assert entry["error"] == "PermissionError: Permission denied"
+        assert "sha256" not in entry
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="creating symlinks needs extra privileges on Windows")
+    def test_broken_symlink_is_recorded_with_its_error(self, tmp_path, bids):
+        (bids / "sub-001" / "anat" / "sub-001_T2w.nii.gz").symlink_to(tmp_path / "annex" / "missing")
+        _start, inputs = _job_events(self._start(tmp_path, bids))
+        entry = next(f for f in inputs["files"] if f["path"] == "sub-001/anat/sub-001_T2w.nii.gz")
+        assert entry["error"].startswith("FileNotFoundError")
+
+    def test_unknown_mode_falls_back_to_stat(self, tmp_path, bids, capsys):
+        _start, inputs = _job_events(self._start(tmp_path, bids, fingerprint="sha512"))
+        assert inputs["mode"] == "stat"
+        assert "unknown input fingerprint mode 'sha512'" in capsys.readouterr().err
+
+    def test_later_events_still_find_the_log(self, tmp_path, bids):
+        db_path = self._start(tmp_path, bids)
+        log_command_output("001", "rest", "fmriprep.sh", "fmriprep.sh 001",
+                           session="01", job_id="7_1", db_path=db_path)
+        log_job_end("001", "rest", "SUCCESS", session="01", job_id="7_1", db_path=db_path)
+        assert [e["event"] for e in _job_events(db_path)] == ["start", "inputs", "command_output", "end"]
+
+    def test_command_line_options_reach_the_fingerprint(self, tmp_path, bids, monkeypatch):
+        # the wrapper reaches log_start through the command line
+        from typer.testing import CliRunner
+        from neuromaestro.pipeline.utils.job_db import app
+        stim = tmp_path / "stim"
+        stim.mkdir()
+        (stim / "onsets.1D").write_text("1\n")
+        monkeypatch.setenv("STIM", str(stim))
+        db_path = str(tmp_path / "db" / "pipeline_jobs.db")
+        result = CliRunner().invoke(app, [
+            "log_start", "001", "rest", "--session", "01", "--job-id", "7_1", "--db-path", db_path,
+            "--input-dir", str(bids), "--prefix", "sub-", "--subjects", "001 002",
+            "--fingerprint", "hash", "--fingerprint-paths", '["$STIM"]'])
+        assert result.exit_code == 0, result.output
+        _start, inputs = _job_events(db_path)
+        assert inputs["mode"] == "hash"
+        assert {"sub-002/anat/sub-002_T1w.nii.gz", str(stim / "onsets.1D")} <= self._paths(inputs)

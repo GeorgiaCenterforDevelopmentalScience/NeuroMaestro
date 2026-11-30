@@ -1317,3 +1317,69 @@ class TestSwitchingConfigDirReloadsHpcConfig:
             assert hpc_utils.get_hpc_resources(task).array == "1-{num}%40"
         finally:
             config_utils._config_dir, config_utils.config, hpc_utils.hpc_config = saved
+
+
+class TestInputFingerprintExport:
+    """The fingerprint mode and extra paths reach the job as basic-path exports."""
+
+    def _sections(self, tmp_path, scripts_dir, task_extra=None, project_extra=None):
+        from neuromaestro.pipeline.utils.hpc_utils import create_wrapper_script
+        with patch(PIPELINE_CONFIG_PATH, MOCK_CONFIG), patch(HPC_CONFIG_PATH, MOCK_HPC_CONFIG):
+            _wrapper, sections = create_wrapper_script(
+                script_path=scripts_dir / "afni_cards_preprocessing.sh",
+                subjects_list=["001"], input_dir="/in", output_dir="/out",
+                work_dir=str(tmp_path / "work"), container_dir="/containers",
+                task_config={"name": "t", "profile": "standard", **(task_extra or {})},
+                project_config={**MOCK_PROJECT_CONFIG, **(project_extra or {})},
+            )
+        return sections
+
+    def test_stat_by_default(self, tmp_path, scripts_dir):
+        assert "export INPUT_FINGERPRINT='stat'" in self._sections(tmp_path, scripts_dir)["basic_paths"]
+
+    def test_project_setting_applies_to_the_task(self, tmp_path, scripts_dir):
+        sections = self._sections(tmp_path, scripts_dir, project_extra={"input_fingerprint": "hash"})
+        assert "export INPUT_FINGERPRINT='hash'" in sections["basic_paths"]
+
+    def test_task_setting_overrides_the_project(self, tmp_path, scripts_dir):
+        sections = self._sections(tmp_path, scripts_dir, task_extra={"input_fingerprint": "stat"},
+                                  project_extra={"input_fingerprint": "hash"})
+        assert "export INPUT_FINGERPRINT='stat'" in sections["basic_paths"]
+
+    def test_unquoted_off_in_yaml_is_off(self, tmp_path, scripts_dir):
+        # YAML reads a bare `off` as False, which must not fall through to the project setting
+        sections = self._sections(tmp_path, scripts_dir, task_extra=yaml.safe_load("input_fingerprint: off"),
+                                  project_extra={"input_fingerprint": "hash"})
+        assert "export INPUT_FINGERPRINT='off'" in sections["basic_paths"]
+
+    def test_unknown_mode_stops_the_submission(self, tmp_path, scripts_dir):
+        with pytest.raises(ValueError, match="input_fingerprint 'sha512'"):
+            self._sections(tmp_path, scripts_dir, task_extra={"input_fingerprint": "sha512"})
+
+    def test_extra_paths_are_exported_unexpanded(self, tmp_path, scripts_dir):
+        sections = self._sections(tmp_path, scripts_dir,
+                                  task_extra={"input_fingerprint_paths": ["$STIMULUS_DIR/{prefix}{subject}"]})
+        assert ("""export INPUT_FINGERPRINT_PATHS='["$STIMULUS_DIR/{prefix}{subject}"]'"""
+                in sections["basic_paths"])
+
+    def test_paths_survive_the_shell_unchanged(self, tmp_path, scripts_dir):
+        import subprocess
+        paths = ["$STIMULUS_DIR/{prefix}{subject}", "ses-{session}/it's here"]
+        sections = self._sections(tmp_path, scripts_dir, task_extra={"input_fingerprint_paths": paths})
+        result = subprocess.run(
+            ["bash", "-c", sections["basic_paths"] + '\nprintf "%s" "$INPUT_FINGERPRINT_PATHS"'],
+            capture_output=True, text=True)
+        assert json.loads(result.stdout) == paths
+
+    def test_no_paths_line_without_extra_paths(self, tmp_path, scripts_dir):
+        assert "INPUT_FINGERPRINT_PATHS" not in self._sections(tmp_path, scripts_dir)["basic_paths"]
+
+    def test_settings_are_not_exported_as_task_parameters(self, tmp_path, scripts_dir):
+        sections = self._sections(tmp_path, scripts_dir, task_extra={
+            "input_fingerprint": "hash", "input_fingerprint_paths": ["$CONTAINER_DIR/$CONTAINER"]})
+        assert "INPUT_FINGERPRINT" not in sections["task_params"]
+
+    def test_config_key_cannot_shadow_the_setting(self, tmp_path, scripts_dir):
+        envir = {**MOCK_PROJECT_CONFIG["envir_dir"], "input_fingerprint": "/x"}
+        with pytest.raises(ValueError, match=r"\$INPUT_FINGERPRINT"):
+            self._sections(tmp_path, scripts_dir, project_extra={"envir_dir": envir})
