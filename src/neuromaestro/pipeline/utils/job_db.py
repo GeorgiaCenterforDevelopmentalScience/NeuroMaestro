@@ -99,6 +99,38 @@ def ensure_table_exists(conn, table_name: str):
                 execute_cmd TEXT
             )
         ''')
+    elif table_name == "job_file_sets":
+        c.execute('''
+            CREATE TABLE IF NOT EXISTS job_file_sets (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                job_status_id INTEGER,
+                role TEXT,
+                recorded_at TEXT,
+                mode TEXT,
+                root TEXT,
+                patterns TEXT,
+                unmatched TEXT,
+                n_files INTEGER,
+                total_bytes INTEGER,
+                elapsed_s REAL,
+                error TEXT
+            )
+        ''')
+    elif table_name == "job_files":
+        # inode as text: SQLite integers stop at 2**63 - 1
+        c.execute('''
+            CREATE TABLE IF NOT EXISTS job_files (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                set_id INTEGER,
+                path TEXT,
+                size INTEGER,
+                mtime_ns INTEGER,
+                ctime_ns INTEGER,
+                inode TEXT,
+                sha256 TEXT,
+                error TEXT
+            )
+        ''')
 
     conn.commit()
 
@@ -108,6 +140,8 @@ def ensure_indexes(conn):
     c.execute("CREATE INDEX IF NOT EXISTS idx_job_status_execution ON job_status (execution_id)")
     c.execute("CREATE INDEX IF NOT EXISTS idx_wrapper_execution ON wrapper_scripts (execution_id)")
     c.execute("CREATE INDEX IF NOT EXISTS idx_command_outputs_lookup ON command_outputs (subject, task_name, session)")
+    c.execute("CREATE INDEX IF NOT EXISTS idx_job_file_sets_job ON job_file_sets (job_status_id)")
+    c.execute("CREATE INDEX IF NOT EXISTS idx_job_files_set ON job_files (set_id)")
     conn.commit()
 
 def get_db_connection(db_path: str):
@@ -115,7 +149,8 @@ def get_db_connection(db_path: str):
     ensure_db_dir(db_path)
     conn = sqlite3.connect(db_path)
 
-    for table in ["job_status", "pipeline_executions", "command_outputs", "wrapper_scripts"]:
+    for table in ["job_status", "pipeline_executions", "command_outputs", "wrapper_scripts",
+                  "job_file_sets", "job_files"]:
         ensure_table_exists(conn, table)
     ensure_indexes(conn)
 

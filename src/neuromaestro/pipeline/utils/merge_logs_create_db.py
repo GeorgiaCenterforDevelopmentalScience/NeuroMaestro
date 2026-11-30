@@ -216,6 +216,9 @@ def _merge_jobs(task_dir, conn, job_ids=None, archive=True):
                       r.get("stderr"), r.get("exit_code"), r.get("log_file_path"),
                       r.get("job_id")))
 
+            if "inputs" in records:
+                _insert_file_set(conn, row_id, "input", records["inputs"])
+
             conn.commit()
 
             if archive:
@@ -225,6 +228,25 @@ def _merge_jobs(task_dir, conn, job_ids=None, archive=True):
             conn.rollback()
             print(f"Error: {json_file}: {e}")
     return count
+
+
+def _insert_file_set(conn, job_status_id, role, r):
+    """One fingerprint event as a job_file_sets row and its job_files rows. The caller commits."""
+    cur = conn.execute('''
+        INSERT INTO job_file_sets
+        (job_status_id, role, recorded_at, mode, root, patterns, unmatched,
+         n_files, total_bytes, elapsed_s, error)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ''', (job_status_id, role, r.get("timestamp"), r.get("mode"), r.get("root"),
+          json.dumps(r.get("patterns") or []), json.dumps(r.get("unmatched") or []),
+          r.get("n_files"), r.get("total_bytes"), r.get("elapsed_s"), r.get("error")))
+    set_id = cur.lastrowid
+    conn.executemany('''
+        INSERT INTO job_files (set_id, path, size, mtime_ns, ctime_ns, inode, sha256, error)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    ''', [(set_id, f.get("path"), f.get("size"), f.get("mtime_ns"), f.get("ctime_ns"),
+           None if f.get("inode") is None else str(f["inode"]), f.get("sha256"), f.get("error"))
+          for f in r.get("files") or []])
 
 
 def _merge_wrappers(task_dir, conn, archive=True):

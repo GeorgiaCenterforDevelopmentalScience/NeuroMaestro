@@ -1,4 +1,5 @@
 import pytest
+import hashlib
 import os
 import json
 import sqlite3
@@ -1161,6 +1162,96 @@ class TestWrapperCallsTheJobDbCli:
         assert (row["status"], row["exit_code"], row["duration_hours"]) == ("SUCCESS", 0, 1.0)
         assert (row["execution_id"], row["node_name"], row["session"]) == (17, "node07", "02")
         assert _rows(db, "command_outputs")[0]["stdout"] == "out"
+
+
+class TestInputFingerprintMerge:
+    """The inputs event becomes a job_file_sets row and one job_files row per file."""
+
+    @pytest.fixture
+    def db(self, tmp_path):
+        return tmp_path / "db" / "pipeline_jobs.db"
+
+    @pytest.fixture
+    def bids(self, tmp_path):
+        root = tmp_path / "BIDS"
+        (root / "sub-001" / "anat").mkdir(parents=True)
+        (root / "sub-001" / "anat" / "sub-001_T1w.nii.gz").write_bytes(b"t1")
+        (root / "dataset_description.json").write_text("{}")
+        return root
+
+    @staticmethod
+    def _job(db, bids=None, job_id="9_1", **kwargs):
+        from neuromaestro.pipeline.utils.job_db import log_job_start, log_job_end
+        log_job_start("001", "rest", session="01", job_id=job_id, db_path=str(db),
+                      input_dir=None if bids is None else str(bids), prefix="sub-", **kwargs)
+        log_job_end("001", "rest", "SUCCESS", session="01", job_id=job_id, db_path=str(db))
+
+    @staticmethod
+    def _merge(db):
+        return merge_json_to_db(str(db.parent / "json"), str(db))
+
+    @staticmethod
+    def _write_log(db, inputs):
+        json_dir = db.parent / "json" / "rest"
+        json_dir.mkdir(parents=True)
+        events = [
+            {"event": "start", "timestamp": "2026-11-30T10:00:00", "subject": "001",
+             "task_name": "rest", "session": "01", "job_id": "9_1"},
+            {"event": "inputs", "timestamp": "2026-11-30T10:00:01", "mode": "stat", "root": "/data",
+             "patterns": ["sub-001"], "unmatched": [], **inputs},
+            {"event": "end", "timestamp": "2026-11-30T11:00:00", "status": "SUCCESS"},
+        ]
+        (json_dir / "9_1_1.jsonl").write_text("".join(json.dumps(e) + "\n" for e in events))
+
+    def test_inputs_become_a_file_set_with_its_files(self, db, bids):
+        self._job(db, bids)
+        self._merge(db)
+        [job] = _rows(db, "job_status")
+        [file_set] = _rows(db, "job_file_sets")
+        files = _rows(db, "job_files")
+        assert (file_set["job_status_id"], file_set["role"], file_set["mode"]) == (job["id"], "input", "stat")
+        assert file_set["root"] == str(bids)
+        assert json.loads(file_set["patterns"]) == ["sub-001", "*.json"]
+        assert file_set["n_files"] == len(files) == 2
+        assert {f["set_id"] for f in files} == {file_set["id"]}
+        t1 = next(f for f in files if f["path"] == "sub-001/anat/sub-001_T1w.nii.gz")
+        st = os.stat(bids / "sub-001" / "anat" / "sub-001_T1w.nii.gz")
+        assert (t1["size"], t1["mtime_ns"], t1["ctime_ns"], t1["inode"]) == (
+            st.st_size, st.st_mtime_ns, st.st_ctime_ns, str(st.st_ino))
+        assert t1["sha256"] is None
+
+    def test_hash_is_stored(self, db, bids):
+        self._job(db, bids, fingerprint="hash")
+        self._merge(db)
+        t1 = next(f for f in _rows(db, "job_files") if f["path"].endswith("T1w.nii.gz"))
+        assert t1["sha256"] == hashlib.sha256(b"t1").hexdigest()
+
+    def test_job_without_inputs_gets_no_file_set(self, db):
+        self._job(db)
+        self._merge(db)
+        assert len(_rows(db, "job_status")) == 1
+        assert _rows(db, "job_file_sets") == []
+
+    def test_inode_beyond_sqlite_integers_is_stored(self, db):
+        self._write_log(db, {"n_files": 1, "total_bytes": 5, "files": [
+            {"path": "sub-001/a.nii", "size": 5, "mtime_ns": 1, "ctime_ns": 2, "inode": 2 ** 64 - 1}]})
+        self._merge(db)
+        assert len(_rows(db, "job_status")) == 1
+        assert _rows(db, "job_files")[0]["inode"] == str(2 ** 64 - 1)
+
+    def test_failed_fingerprint_keeps_its_error(self, db):
+        self._write_log(db, {"n_files": 0, "total_bytes": 0, "files": [], "error": "OSError: gone"})
+        self._merge(db)
+        [file_set] = _rows(db, "job_file_sets")
+        assert file_set["error"] == "OSError: gone"
+        assert _rows(db, "job_files") == []
+
+    def test_rebuild_restores_the_fingerprints(self, db, bids):
+        self._job(db, bids)
+        self._merge(db)
+        new_db, _count = rebuild_db(str(db.parent.parent), str(db))
+        assert len(_rows(new_db, "job_file_sets")) == 1
+        assert len(_rows(new_db, "job_files")) == 2
 
 
 if __name__ == '__main__':

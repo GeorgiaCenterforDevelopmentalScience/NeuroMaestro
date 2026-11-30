@@ -134,6 +134,35 @@ CREATE TABLE wrapper_scripts (
     task_params     TEXT,
     execute_cmd     TEXT
 );
+
+-- One row per job that recorded an input fingerprint
+CREATE TABLE job_file_sets (
+    id             INTEGER PRIMARY KEY,
+    job_status_id  INTEGER,    -- links to job_status.id
+    role           TEXT,       -- input
+    recorded_at    TEXT,
+    mode           TEXT,       -- stat / hash
+    root           TEXT,       -- the job's INPUT_DIR
+    patterns       TEXT,       -- JSON list, as expanded on the compute node
+    unmatched      TEXT,       -- JSON list of patterns that matched nothing
+    n_files        INTEGER,
+    total_bytes    INTEGER,
+    elapsed_s      REAL,
+    error          TEXT
+);
+
+-- One row per fingerprinted file
+CREATE TABLE job_files (
+    id             INTEGER PRIMARY KEY,
+    set_id         INTEGER,    -- links to job_file_sets.id
+    path           TEXT,       -- relative to root, absolute outside it
+    size           INTEGER,
+    mtime_ns       INTEGER,
+    ctime_ns       INTEGER,
+    inode          TEXT,       -- text, since inode numbers can exceed SQLite integers
+    sha256         TEXT,       -- hash mode only
+    error          TEXT
+);
 ```
 
 ### JSONL vs SQLite

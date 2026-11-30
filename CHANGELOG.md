@@ -5,6 +5,7 @@
 
 ### Added
 - Each job records a fingerprint of its input files when it starts, so that files changed afterwards can be found. Set with `input_fingerprint` in the project config.
+- `merge-logs` keeps these fingerprints in the job database.
 
 ---
 ## [1.0.0] – 2026-10-24

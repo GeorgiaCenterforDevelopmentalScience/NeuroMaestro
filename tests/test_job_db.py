@@ -58,6 +58,24 @@ class TestGetDbConnection:
         assert "idx_job_status_lookup" in indexes
         assert "idx_wrapper_execution" in indexes
         assert "idx_command_outputs_lookup" in indexes
+        assert {"idx_job_file_sets_job", "idx_job_files_set"} <= indexes
+
+    def test_fingerprint_tables_reach_an_existing_database(self, tmp_path):
+        # a database from before fingerprints gains the tables on its next connection
+        from neuromaestro.pipeline.utils.job_db import ensure_table_exists
+        db_path = str(tmp_path / "old.db")
+        conn = sqlite3.connect(db_path)
+        for table in ("job_status", "pipeline_executions", "command_outputs", "wrapper_scripts"):
+            ensure_table_exists(conn, table)
+        conn.execute("INSERT INTO job_status (subject, task_name) VALUES ('001', 'recon')")
+        conn.commit()
+        conn.close()
+        conn = get_db_connection(db_path)
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        rows = conn.execute("SELECT subject FROM job_status").fetchall()
+        conn.close()
+        assert {"job_file_sets", "job_files"} <= tables
+        assert rows == [("001",)]
 
     def test_creates_missing_directory(self, tmp_path):
         db_path = str(tmp_path / "nested" / "dir" / "test.db")

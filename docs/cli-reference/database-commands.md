@@ -220,7 +220,7 @@ neuromaestro generate-report \
 
 ## Database Schema
 
-The job tracking SQLite database (by default `{--work}/database/pipeline_jobs.db`, without the project name) has four tables:
+The job tracking SQLite database (by default `{--work}/database/pipeline_jobs.db`, without the project name) has six tables:
 
 ### `job_status` — per-subject job records
 
@@ -284,6 +284,10 @@ One row per subject per task per run, written when the analysis script finishes.
 ### `wrapper_scripts` — sbatch submission records
 
 One row per `sbatch` call. Stores the full wrapper script content split into sections so the exact submission environment can always be reconstructed. Also carries `execution_id` to link back to the pipeline run. Schema documented in [Logging System & Resume](../internals/logging-resume.md#sqlite-tables).
+
+### `job_file_sets` and `job_files`: input fingerprints
+
+One `job_file_sets` row per job that recorded its inputs (see [`input_fingerprint`](../configuration/project-config.md#input-fingerprint)), linked to its `job_status` row by `job_status_id`, and one `job_files` row per file with its size, modification time, change time, inode and, in hash mode, SHA-256. A database created before input fingerprints gains both tables the next time `merge-logs` runs. Schema documented in [Logging System & Resume](../internals/logging-resume.md#sqlite-tables).
 
 ### Example Queries
 
