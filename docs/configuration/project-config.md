@@ -179,7 +179,7 @@ All paths become `$UPPERCASE_ENV_VARS` inside wrapper scripts:
 | `stimulus_dir` | `$STIMULUS_DIR` | Task timing/stimulus files |
 
 ### `global_python`
-Shell commands run on the compute node before every task, used to activate the Python environment for database logging. The environment needs `typer`. The logging script otherwise uses only the Python standard library.
+Shell commands run on the compute node before every task, used to activate the Python environment for database logging. The environment needs Python 3.11 or newer and `typer`. The logging script otherwise uses only the Python standard library.
 
 ### `modules`
 Named groups of `module load` commands. Reference them by name in `tasks.<name>.environ`. This way you define module versions once and reuse them across tasks.

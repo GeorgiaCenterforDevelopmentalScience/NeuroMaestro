@@ -8,7 +8,7 @@ This page will get you from zero to a running pipeline job in about 5 minutes.
 
 ## Prerequisites
 
-- Python 3.10+
+- Python 3.11+
 - Access to an HPC cluster with SLURM
 - Neuroimaging software installed on the cluster (fMRIPrep, XCP-D, AFNI, FSL, MRIQC, QSIPrep as needed)
 - Singularity containers for containerized tools

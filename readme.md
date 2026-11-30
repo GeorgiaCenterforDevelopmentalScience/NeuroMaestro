@@ -29,7 +29,7 @@ The key distinction between pipeline types:
 
 ## Installation
 
-**Prerequisites:** Python 3.10+, HPC cluster with SLURM, neuroimaging software installed on the cluster.
+**Prerequisites:** Python 3.11+, HPC cluster with SLURM, neuroimaging software installed on the cluster.
 
 ```bash
 pip install neuromaestro
