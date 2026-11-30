@@ -30,7 +30,7 @@ singularity run \
                 -B ${input_dir}:/dicoms:ro \
                 -B ${CONFIG_DIR}/${CONFIG}:/config.json:ro \
                 -B ${output_dir}:/bids \
-  ${CONTAINER_DIR}/${CONTAINER} \
+  ${CONTAINER_PATH} \
   -o /bids \
   -d /dicoms \
   -c /config.json \

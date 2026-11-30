@@ -28,7 +28,7 @@ echo "Work directory: $work_dir"
 singularity exec \
                 -e --containall \
                 -B ${input_dir}:/dicoms:ro \
-  ${CONTAINER_DIR}/${CONTAINER} \
+  ${CONTAINER_PATH} \
   dcm2bids_helper -d /dicoms
 
 # ---------------------------------- BIDS Metadata -------------------------------------

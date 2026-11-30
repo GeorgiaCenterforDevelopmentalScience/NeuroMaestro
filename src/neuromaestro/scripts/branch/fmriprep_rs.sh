@@ -16,7 +16,7 @@ mkdir -p ${output_dir}
 echo "freesurfer: ${freesurfer_license}"
 echo "remove trs: ${REMOVE_TRS}"
 echo "template: ${TEMPLATE}"
-echo "container: ${CONTAINER_DIR}/${CONTAINER}"
+echo "container: ${CONTAINER_PATH}"
 
 # ---------------------------------- Run Processing -------------------------------------
 
@@ -31,7 +31,7 @@ singularity run \
                 -B ${work_dir}:/work \
                 -B ${output_dir}:/output \
                 -B ${FREESURFER_DIR}:/freesurfer \
-        ${CONTAINER_DIR}/${CONTAINER} /data /output \
+        ${CONTAINER_PATH} /data /output \
         participant --participant_label ${subject} \
         -w /work \
         --nthreads 16 \

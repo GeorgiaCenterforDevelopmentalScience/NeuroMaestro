@@ -16,7 +16,7 @@ echo "output dir: ${OUTPUT_DIR}"
 echo "work dir: ${work_dir}"
 echo "freesurfer: ${freesurfer_license}"
 echo "mode: ${MODE}"
-echo "container: ${CONTAINER_DIR}/${CONTAINER}"
+echo "container: ${CONTAINER_PATH}"
 
 # https://qsirecon.readthedocs.io/en/latest/quickstart.html
 
@@ -26,7 +26,7 @@ singularity run \
                 -B ${work_dir}:/work \
                 -B ${OUTPUT_DIR}:/output \
                 -B ${FREESURFER_DIR}:/freesurfer \
-        ${CONTAINER_DIR}/${CONTAINER} /data /output \
+        ${CONTAINER_PATH} /data /output \
         participant --participant-label ${subject} \
         -w /work \
         --nthreads 16 \

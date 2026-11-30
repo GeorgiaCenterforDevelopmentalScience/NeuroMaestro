@@ -22,7 +22,7 @@ singularity run \
                 -B ${input_dir}:/data \
                 -B ${work_dir}:/work \
                 -B ${output_dir}:/output \
-        ${CONTAINER_DIR}/${CONTAINER} /data /output \
+        ${CONTAINER_PATH} /data /output \
         participant --participant_label $subject \
         -w /work \
         --no-sub \

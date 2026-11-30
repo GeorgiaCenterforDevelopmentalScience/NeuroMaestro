@@ -16,7 +16,7 @@ freesurfer_license="${FREESURFER_DIR}/${LICENSE}"
 echo "freesurfer: ${freesurfer_license}"
 echo "remove trs: ${REMOVE_TRS}"
 echo "template: ${TEMPLATE}"
-echo "container: ${CONTAINER_DIR}/${CONTAINER}"
+echo "container: ${CONTAINER_PATH}"
 echo "anaylsis mdoe: ${REST_MODE}"
 echo "motion-filter-type: ${MOTION_FILTER_TYPE}"
 echo "band-stop-min: ${BAND_STOP_MIN}"
@@ -35,7 +35,7 @@ singularity run \
                 -B ${work_dir}:/work \
                 -B ${output_dir}:/output \
                 -B ${FREESURFER_DIR}:/freesurfer \
-        ${CONTAINER_DIR}/${CONTAINER} /data /output \
+        ${CONTAINER_PATH} /data /output \
         participant --participant_label ${subject} \
         -w /work \
         --mode ${REST_MODE} \
