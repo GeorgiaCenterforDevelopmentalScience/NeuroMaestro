@@ -8,15 +8,9 @@ subject="$1"
 input_dir="$INPUT_DIR"
 output_dir="$OUTPUT_DIR"
 work_dir="$WORK_DIR"/fmriprep/sub-${subject}
-freesurfer_license="${FREESURFER_DIR}/${LICENSE}"
 
 mkdir -p ${work_dir}
 mkdir -p ${output_dir}
-
-echo "freesurfer: ${freesurfer_license}"
-echo "remove trs: ${REMOVE_TRS}"
-echo "template: ${TEMPLATE}"
-echo "container: ${CONTAINER_DIR}/${CONTAINER}"
 
 # ---------------------------------- Run Processing -------------------------------------
 

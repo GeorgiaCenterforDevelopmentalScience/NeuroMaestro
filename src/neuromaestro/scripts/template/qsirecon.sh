@@ -12,14 +12,7 @@ work_dir="$WORK_DIR"/qsirecon/sub-${subject}
 mkdir -p ${work_dir}
 mkdir -p ${OUTPUT_DIR}
 
-freesurfer_license="${FREESURFER_DIR}/${LICENSE}"
-
-echo "input dir: ${INPUT_DIR}"
-echo "output dir: ${OUTPUT_DIR}"
 echo "work dir: ${work_dir}"
-echo "freesurfer: ${freesurfer_license}"
-echo "mode: ${MODE}"
-echo "container: ${CONTAINER_PATH}"
 
 # https://qsirecon.readthedocs.io/en/latest/quickstart.html
 

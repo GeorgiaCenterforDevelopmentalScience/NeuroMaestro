@@ -11,9 +11,6 @@ work_dir="$WORK_DIR"/mriqc/
 mkdir -p ${work_dir}
 mkdir -p ${output_dir}
 
-echo "$INPUT_DIR"
-echo "$OUTPUT_DIR"
-
 # ---------------------------------- Run Processing -------------------------------------
 
 # Point Apptainer session/cache to node-local disk to avoid squashfuse mount timeout

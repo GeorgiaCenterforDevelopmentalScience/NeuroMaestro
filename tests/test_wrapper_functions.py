@@ -142,6 +142,29 @@ class TestScriptExecution:
                 " --exit-code 7 ") in log_end
 
 
+class TestJobParameters:
+
+    ENV = {"INPUT_DIR": "/in", "OUTPUT_DIR": "/out", "WORK_DIR": "/work",
+           "GLOBAL_ENV_VARS": "export TEMPLATE_DIR='/templates'\nexport SESSION='01'",
+           "TASK_PARAMS": "export REMOVE_TRS='0'\nexport NUISANCE_REGRESSORS='36P'"}
+
+    def test_paths_and_config_values_are_listed(self):
+        result = run_bash("log_job_parameters", env=self.ENV)
+        assert result.stdout.splitlines() == [
+            "Input: /in", "Output: /out", "Work: /work", "TEMPLATE_DIR='/templates'",
+            "SESSION='01'", "REMOVE_TRS='0'", "NUISANCE_REGRESSORS='36P'"]
+
+    def test_they_reach_the_job_log_before_the_script_output(self, tmp_path):
+        script = tmp_path / "task.sh"
+        script.write_text('echo "script ran"\n')
+        log = tmp_path / "job.log"
+        run_bash('python3() { :; }\n'
+                 f'LOG_PATH="{log.as_posix()}"\n'
+                 f'execute_script_with_logging "{script.as_posix()}" 001 rest', env=self.ENV)
+        lines = log.read_text().splitlines()
+        assert lines.index("REMOVE_TRS='0'") < lines.index("script ran")
+
+
 class TestSchedulerIds:
 
     def _run(self, tmp_path, **env):

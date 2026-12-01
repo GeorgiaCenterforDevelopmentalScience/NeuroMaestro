@@ -71,11 +71,6 @@ subject="$1"
 #   $CENSOR_OUTLIERS censor_outliers value
 # ─────────────────────────────────────────────────────────────────────────────
 
-echo "=== Flanker preprocessing: ${PREFIX}${subject} ==="
-echo "Template:  ${TEMPLATE_DIR}/${TEMPLATE}"
-echo "Blur:      ${BLUR_SIZE} mm"
-echo "Remove TRs: ${REMOVE_TRS}"
-
 afni_proc.py \
   -subj_id "${PREFIX}${subject}" \
   -script "proc.${subject}" \
@@ -100,6 +95,8 @@ Your project config (step 3) lists task parameters like `remove_TRs: 4`. The pip
 | `template` | `$TEMPLATE` |
 
 Internal keys (`name`, `environ`, `scripts`, `input_from`, `profile`, `array`, `output_pattern`) are **not** exported — they are consumed by the pipeline itself.
+
+The job log lists the input, output and work directories and every exported config value before your script starts, so the script does not need to echo them.
 
 :::{important}
 If you are editing on Windows, convert line endings before pushing to HPC:

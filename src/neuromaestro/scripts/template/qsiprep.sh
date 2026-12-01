@@ -13,14 +13,7 @@ work_dir="$WORK_DIR"/qsiprep/sub-${subject}
 mkdir -p ${work_dir}
 mkdir -p ${OUTPUT_DIR}
 
-freesurfer_license="${FREESURFER_DIR}/${LICENSE}"
-
-echo "input dir: ${INPUT_DIR}"
-echo "output dir: ${OUTPUT_DIR}"
 echo "work dir: ${work_dir}"
-echo "freesurfer: ${freesurfer_license}"
-echo "template: ${TEMPLATE}"
-echo "container: ${CONTAINER_PATH}"
 
 # ---------------------------------- Run Processing -------------------------------------
 # https://qsiprep.readthedocs.io/en/latest/quickstart.html

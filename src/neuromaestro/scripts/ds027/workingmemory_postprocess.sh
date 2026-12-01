@@ -14,17 +14,6 @@
 
 # ---------------------------------- Setup ---------------------------------------------
 
-echo "Input directory: $INPUT_DIR"
-echo "Output directory: $OUTPUT_DIR"
-echo "Prefix: $PREFIX"
-echo "Session: $SESSION"
-echo "Contrasts: $CONTRASTS"
-echo "Master subject: $MASTER_ID"
-echo "Clustsim: $CLUSTSIM"
-echo "Pthr: $PTHR"
-echo "Athr: $ATHR"
-echo "NN: $NN"
-
 # Group membership by education_category: GroupA=academic, GroupB=applied (first-30 cohort)
 GroupA_IDS=(
     0001 0002 0004 0005 0006 0008 0009 0010 0015 0019 0023 0024 0027 0028 0029 0030

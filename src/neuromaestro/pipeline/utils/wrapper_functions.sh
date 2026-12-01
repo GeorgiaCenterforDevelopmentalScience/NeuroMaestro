@@ -232,6 +232,14 @@ PYISO_EOF
     } > "$ENV_FILE" || return 1
 }
 
+# Lists the job's paths and config values in its log, so task scripts need not echo them
+log_job_parameters() {
+    echo "Input: ${INPUT_DIR}"
+    echo "Output: ${OUTPUT_DIR}"
+    echo "Work: ${WORK_DIR}"
+    printf '%s\n' "${GLOBAL_ENV_VARS:-}" "${TASK_PARAMS:-}" | sed -n 's/^export //p'
+}
+
 # Exports CONTAINER_PATH, the image the task runs, for a task that sets `container`
 stage_container() {
     unset CONTAINER_PATH
@@ -295,6 +303,7 @@ execute_script_with_logging() {
     echo "Task: $task_name" | tee -a "$LOG_PATH"
     echo "Script: $script_path" | tee -a "$LOG_PATH"
     echo "SLURM Job ID: ${full_job_id:-N/A}" | tee -a "$LOG_PATH"
+    log_job_parameters >> "$LOG_PATH"
     echo "===========================================" | tee -a "$LOG_PATH"
     
     # A group job reads every subject it was given, an array task only its own

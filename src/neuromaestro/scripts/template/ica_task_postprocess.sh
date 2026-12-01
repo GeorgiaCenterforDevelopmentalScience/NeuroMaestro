@@ -7,7 +7,6 @@
 # ---------------------------------- Setup ---------------------------------------------
 
 subject="$1"
-echo "Processing subject: $subject for ICA task postprocessing"
 
 input_dir="$INPUT_DIR"
 output_dir="$OUTPUT_DIR"
@@ -29,7 +28,6 @@ mkdir -p "${out_dir}"
 
 echo "Input dataset: ${in_dset}"
 echo "MELODIC output: ${melodic_dir}"
-echo "mmthresh: ${MMTHRESH}"
 
 # ---------------------------------- Run Processing -------------------------------------
 

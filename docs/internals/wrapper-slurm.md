@@ -195,7 +195,7 @@ After sourcing the env file, `wrapper_functions.sh` calls the analysis script, a
 bash "/abs/path/to/scripts/afni_cards_preprocessing.sh" "$SUBJECT_ID"
 ```
 
-The script receives the subject ID as `$1`; everything else comes through the environment. For a task with a `container`, the wrapper first exports `$CONTAINER_PATH`, after copying the image to node-local disk when `envir_dir.stage_dir` is set (see [Staging container images](../configuration/project-config.md#stage-dir)).
+The script receives the subject ID as `$1`; everything else comes through the environment. Before the script runs, the job log lists the input, output and work directories and every value from `$GLOBAL_ENV_VARS` and `$TASK_PARAMS`, so scripts need not echo them. For a task with a `container`, the wrapper first exports `$CONTAINER_PATH`, after copying the image to node-local disk when `envir_dir.stage_dir` is set (see [Staging container images](../configuration/project-config.md#stage-dir)).
 
 ### How JSONL events are written on compute nodes
 

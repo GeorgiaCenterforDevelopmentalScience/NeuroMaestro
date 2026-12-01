@@ -13,9 +13,6 @@ work_dir="$WORK_DIR"/mriqc/
 mkdir -p ${work_dir}
 mkdir -p ${output_dir}
 
-echo "$INPUT_DIR"
-echo "$OUTPUT_DIR"
-
 # ---------------------------------- Run Processing -------------------------------------
 
 # --nprocs below should track cpus_per_task in hpc_config.yaml.

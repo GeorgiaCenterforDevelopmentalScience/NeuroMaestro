@@ -16,10 +16,6 @@ mkdir -p "$work_dir"
 
 template="$TEMPLATE_DIR/$TEMPLATE"
 
-echo "Template: $TEMPLATE"
-echo "Input directory: $INPUT_DIR"
-echo "Output directory: $OUTPUT_DIR"
-echo "template: ${template}"
 # ---------------------------------- Run Processing -------------------------------------
 # 
 subj="${prefix}${subject}"

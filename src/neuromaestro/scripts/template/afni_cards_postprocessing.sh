@@ -11,14 +11,7 @@
 
 # ---------------------------------- Setup ---------------------------------------------
 
-echo "Input directory: $INPUT_DIR"
-echo "Output directory: $OUTPUT_DIR"
-echo "Prefix: $PREFIX"
-echo "Session: $SESSION"
 echo "Subjects: $SUBJECTS"
-echo "Conditions: $CONDITIONS"
-echo "Master subject: $MASTER_ID"
-echo "Jobs: $JOBS"
 
 # split the space-joined env strings back into arrays
 IFS=' ' read -ra CONDITIONS <<< "$CONDITIONS"

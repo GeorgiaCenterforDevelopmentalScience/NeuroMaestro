@@ -10,7 +10,6 @@
 # echo "LD_LIBRARY_PATH: $LD_LIBRARY_PATH"
 
 subject="$1"
-echo "Processing subject: $subject for BIDS reconstruction"
 
 # Use the global variables
 input_dir="$INPUT_DIR"
@@ -24,17 +23,7 @@ mkdir -p "$work_dir"
 
 template="$TEMPLATE_DIR/$TEMPLATE"
 
-echo "Template: $TEMPLATE"
-echo "Input directory: $INPUT_DIR"
-echo "Output directory: $OUTPUT_DIR"
-echo "template: ${template}"
-echo "remove trs: ${REMOVE_TRS}"
-echo "smoothing or blur size: ${BLUR_SIZE}"
-echo "censor_motion: ${CENSOR_MOTION}"
-echo "censor_outliers: ${CENSOR_OUTLIERS}"
-
 # ---------------------------------- Run Processing -------------------------------------
-echo "stimulus directory: ${STIMULUS_DIR}"
 stimulus_dir="${STIMULUS_DIR}/kidvid_stim_timing_files"
 
 subj="${prefix}${subject}"

@@ -19,20 +19,9 @@ mkdir -p "$work_dir"
 
 template="$TEMPLATE_DIR/$TEMPLATE"
 
-echo "Template: $TEMPLATE"
-echo "Input directory: $INPUT_DIR"
-echo "Output directory: $OUTPUT_DIR"
-echo "template: ${template}"
-echo "remove trs: ${REMOVE_TRS}"
-
-echo "smoothing or blur size: ${BLUR_SIZE}"
-echo "censor_motion: ${CENSOR_MOTION}"
-echo "censor_outliers: ${CENSOR_OUTLIERS}"
-
 # ---------------------------------- Run Processing -------------------------------------
 subj="${prefix}${subject}"
 
-echo "stimulus directory: ${STIMULUS_DIR}"
 stimulus_dir="${STIMULUS_DIR}/cards_stim_timing_files/ses-${session}/stimulus/remove_TRs/${subj}"
 
 t1_dir="${output_dir}/${subj}/ses-${session}/sswarp2"

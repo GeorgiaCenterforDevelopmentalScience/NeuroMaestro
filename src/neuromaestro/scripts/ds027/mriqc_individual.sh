@@ -4,10 +4,6 @@
 
 subject="$1"
 
-echo "Processing subject: $subject for BIDS reconstruction"
-echo "${SESSION}"
-
-
 input_dir="$INPUT_DIR"
 output_dir="$OUTPUT_DIR"
 work_dir="$WORK_DIR"/mriqc/sub-${subject}

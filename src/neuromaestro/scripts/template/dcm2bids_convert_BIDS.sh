@@ -8,7 +8,6 @@
 # config.json file is also required, it will decide what naming pattern you want.
 
 subject="$1"
-echo "Processing subject: $subject for BIDS reconstruction"
 
 prefix="$PREFIX"
 session="$SESSION"
@@ -22,8 +21,6 @@ mkdir -p "$output_dir"
 mkdir -p "$work_dir"
 
 echo "Input directory: $input_dir"
-echo "Output directory: $output_dir"
-echo "Work directory: $work_dir"
 
 # ---------------------------------- Run Processing -------------------------------------
 
