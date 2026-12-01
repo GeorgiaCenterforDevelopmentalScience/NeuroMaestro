@@ -1,0 +1,67 @@
+"""Bundled task scripts read from the directories the shipped config gives them."""
+
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+import neuromaestro
+
+_PKG = Path(neuromaestro.__file__).parent
+_SCRIPTS = _PKG / "scripts"
+
+
+def _config_tasks():
+    with open(_PKG / "config" / "config.yaml", encoding="utf-8") as f:
+        cfg = yaml.safe_load(f)
+    return [t for section in cfg.values() if isinstance(section, list) for t in section]
+
+
+def test_scripts_reading_sswarp2_share_the_volume_output_dir():
+    # these scripts read volume's anatomy through their own $OUTPUT_DIR
+    tasks = _config_tasks()
+    volume_output = next(t["output_pattern"] for t in tasks if t["name"] == "volume")
+    readers = {p.name for p in _SCRIPTS.glob("*/*.sh")
+               if re.search(r"\$\{output_dir\}/.*sswarp2", p.read_text(encoding="utf-8"))}
+    assert "ica_task_preprocess.sh" in readers
+    by_script = {}
+    for t in tasks:
+        for script in t.get("scripts", []):
+            by_script.setdefault(script, []).append(t)
+    assert all(by_script.get(name) for name in readers), readers - by_script.keys()
+    mismatched = sorted(t["name"] for name in readers for t in by_script[name]
+                        if t["output_pattern"] != volume_output)
+    assert mismatched == []
+
+
+def _stub(path, body):
+    path.write_text(f"#!/bin/bash\n{body}\n")
+    path.chmod(0o755)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="runs bash scripts")
+@pytest.mark.parametrize("kind", ["task", "rest"])
+def test_ica_postprocess_reads_the_preprocess_output_from_input_dir(tmp_path, kind):
+    subj = "sub-001"
+    input_dir = tmp_path / "AFNI_derivatives"
+    results = input_dir / subj / "ses-01" / f"ica_{kind}_output" / f"{subj}.results"
+    results.mkdir(parents=True)
+    for ext in ("HEAD", "BRIK.gz"):
+        (results / f"all_runs.{subj}+tlrc.{ext}").touch()
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    # writes its -prefix file, which fails when the directory does not exist
+    _stub(bin_dir / "3dAFNItoNIFTI", ': > "$2"')
+    _stub(bin_dir / "melodic", "exit 0")
+    _stub(bin_dir / "fslchfiletype", "exit 0")
+    output_dir = tmp_path / "postprocessing"
+    env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "INPUT_DIR": str(input_dir),
+           "OUTPUT_DIR": str(output_dir), "PREFIX": "sub-", "SESSION": "01",
+           "AFNI_DSET": "all_runs", "MMTHRESH": "0.5"}
+    r = subprocess.run(["bash", str(_SCRIPTS / "template" / f"ica_{kind}_postprocess.sh"), "001"],
+                       capture_output=True, text=True, env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (output_dir / subj / "ses-01" / f"ica_{kind}_output" / f"{subj}_preproc.nii.gz").is_file()

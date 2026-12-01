@@ -13,6 +13,9 @@
 - Python 3.11 or newer is required, since Python 3.10 is no longer maintained.
 - Configs need less writing: the subject prefix, scripts folder and database location have defaults, and the shipped HPC profiles share their common settings.
 
+### Fixed
+- The ICA tasks of the template pipeline now find the anatomy and their preprocessing results. Their preprocessing output moves to `AFNI_derivatives`, next to the other AFNI tasks.
+
 ---
 ## [1.0.0] – 2026-10-24
 

@@ -111,7 +111,7 @@ ica_task:
     input_from: recon
     multi_stage: true
     scripts: [ica_task_preprocess.sh]
-    output_pattern: "{base_output}/ICA_derivatives"
+    output_pattern: "{base_output}/AFNI_derivatives"
 
   - name: ica_task_postprocess
     stage: post
@@ -130,7 +130,7 @@ ica_rest:
     input_from: recon
     multi_stage: true
     scripts: [ica_rest_preprocess.sh]
-    output_pattern: "{base_output}/ICA_derivatives"
+    output_pattern: "{base_output}/AFNI_derivatives"
 
   - name: ica_rest_postprocess
     stage: post

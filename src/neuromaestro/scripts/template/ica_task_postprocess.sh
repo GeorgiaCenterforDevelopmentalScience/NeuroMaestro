@@ -9,13 +9,14 @@
 subject="$1"
 echo "Processing subject: $subject for ICA task postprocessing"
 
+input_dir="$INPUT_DIR"
 output_dir="$OUTPUT_DIR"
 prefix="$PREFIX"
 session="$SESSION"
 
 subj="${prefix}${subject}"
 
-in_dir="${output_dir}/${subj}/ses-${session}/ica_task_output/${subj}.results"
+in_dir="${input_dir}/${subj}/ses-${session}/ica_task_output/${subj}.results"
 in_dset="${in_dir}/${AFNI_DSET}.${subj}+tlrc"
 in_mask="${in_dir}/full_mask.${subj}+tlrc"
 
@@ -24,6 +25,7 @@ bold_gz="${out_dir}/${subj}_preproc.nii.gz"
 bold_nii="${out_dir}/${subj}_preproc.nii"
 mask_gz="${out_dir}/${subj}_mask.nii.gz"
 melodic_dir="${out_dir}/${subj}.melodic"
+mkdir -p "${out_dir}"
 
 echo "Input dataset: ${in_dset}"
 echo "MELODIC output: ${melodic_dir}"
