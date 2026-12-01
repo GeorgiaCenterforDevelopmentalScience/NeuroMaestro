@@ -203,3 +203,44 @@ def test_a_check_is_group_scoped_exactly_when_its_task_is_not_an_array(real_conf
     checks = yaml.safe_load(checks_file.read_text(encoding="utf-8")) or {}
     for name, entry in checks.items():
         assert ((entry or {}).get("scope") == "group") == (not tasks[name].get("array", False)), name
+
+
+@pytest.mark.parametrize("checks_file", sorted((_PKG / "config" / "results_check").glob("*_checks.yaml")),
+                         ids=lambda p: p.name)
+def test_bundled_array_tasks_record_their_own_outputs(real_config, checks_file):
+    from neuromaestro.pipeline.utils.hpc_utils import output_fingerprint_scope
+    tasks = _tasks(real_config)
+    checks = yaml.safe_load(checks_file.read_text(encoding="utf-8")) or {}
+    with patch("neuromaestro.pipeline.utils.hpc_utils.checks_config_file", lambda project: checks_file):
+        scopes = {name: output_fingerprint_scope({"name": name}, {"project": "p", "prefix": "sub-", "session": "01"},
+                                                 "/out", True)
+                  for name in checks if tasks[name].get("array")}
+    for name, scope in scopes.items():
+        assert scope.get("patterns") and all("{subject}" in p for p in scope["patterns"]), name
+    # tasks writing into one folder must not take each other's files
+    items = sorted(scopes.items())
+    for i, (a, sa) in enumerate(items):
+        for b, sb in items[i + 1:]:
+            if sa["root"] == sb["root"]:
+                for pa in sa["patterns"]:
+                    for pb in sb["patterns"]:
+                        assert pa != pb and not pa.startswith(pb + "/") and not pb.startswith(pa + "/"), (a, b)
+
+
+# the folder each bundled AFNI script writes for one subject
+_AFNI_FOLDERS = {"volume": "sswarp2", "emomatching_preprocess": "emomatching_output",
+                 "stopsignal_preprocess": "stopsignal_output", "workingmemory_preprocess": "workingmemory_output",
+                 "cards_preprocess": "cards_output", "kidvid_preprocess": "kidvid_output"}
+
+
+@pytest.mark.parametrize("checks_file", sorted((_PKG / "config" / "results_check").glob("*_checks.yaml")),
+                         ids=lambda p: p.name)
+def test_bundled_afni_tasks_record_the_folder_their_script_writes(checks_file):
+    from neuromaestro.pipeline.utils.hpc_utils import output_fingerprint_scope
+    checks = yaml.safe_load(checks_file.read_text(encoding="utf-8")) or {}
+    session = "" if checks_file.name == "ds027_checks.yaml" else "ses-01/"
+    with patch("neuromaestro.pipeline.utils.hpc_utils.checks_config_file", lambda project: checks_file):
+        for name in sorted(set(checks) & set(_AFNI_FOLDERS)):
+            scope = output_fingerprint_scope({"name": name}, {"project": "p", "prefix": "sub-", "session": "01"},
+                                             "/out", True)
+            assert scope["patterns"] == [f"sub-{{subject}}/{session}{_AFNI_FOLDERS[name]}"], name

@@ -1408,3 +1408,117 @@ class TestInputFingerprintExport:
         envir = {**MOCK_PROJECT_CONFIG["envir_dir"], "input_fingerprint": "/x"}
         with pytest.raises(ValueError, match=r"\$INPUT_FINGERPRINT"):
             self._sections(tmp_path, scripts_dir, project_extra={"envir_dir": envir})
+
+
+class TestOutputFingerprintScope:
+    """Where a successful job's outputs are recorded follows the task's entry in the project's checks file."""
+
+    OUT = os.path.abspath("/out/study")
+
+    @staticmethod
+    def _checks(tmp_path, entries):
+        checks = tmp_path / "results_check" / "study_checks.yaml"
+        checks.parent.mkdir(parents=True, exist_ok=True)
+        checks.write_text(yaml.safe_dump(entries), encoding="utf-8")
+        return lambda project: checks if project == "study" else tmp_path / "missing_checks.yaml"
+
+    def _scope(self, tmp_path, entry, is_array=True, project="study"):
+        from neuromaestro.pipeline.utils.hpc_utils import output_fingerprint_scope
+        with patch("neuromaestro.pipeline.utils.hpc_utils.checks_config_file", self._checks(tmp_path, {"t": entry})):
+            return output_fingerprint_scope({"name": "t"}, {"project": project, "prefix": "sub-", "session": "01"},
+                                            self.OUT, is_array)
+
+    def _root(self, *parts):
+        return os.path.abspath(os.path.join(self.OUT, *parts))
+
+    def test_shared_folder_takes_what_the_patterns_name_after_the_subject(self, tmp_path):
+        scope = self._scope(tmp_path, {"output_path": "{work_dir}/BIDS_derivatives/fmriprep/", "required_files": [
+            {"pattern": "sub-{subject}/func/*bold.nii.gz", "min_size_kb": 1},
+            "sub-{subject}/func/*confounds.tsv", "sub-{subject}*.html"]})
+        assert scope == {"root": self._root("BIDS_derivatives", "fmriprep"),
+                         "patterns": ["sub-{subject}", "sub-{subject}[._]*"]}
+
+    def test_wildcard_folder_before_the_subject_is_kept(self, tmp_path):
+        scope = self._scope(tmp_path, {"output_path": "{work_dir}/BIDS_derivatives/qsirecon",
+                                       "required_files": ["derivatives/qsirecon-*/sub-{subject}*.html"]})
+        assert scope["patterns"] == ["derivatives/qsirecon-*/sub-{subject}",
+                                     "derivatives/qsirecon-*/sub-{subject}[._]*"]
+
+    def test_pattern_is_cut_after_the_session(self, tmp_path):
+        scope = self._scope(tmp_path, {"output_path": "{work_dir}/xcpd", "count_check": {
+            "func": {"pattern": "sub-{subject}/ses-{session}/func/*.nii.gz", "expected_count": 2}}})
+        assert scope["patterns"] == ["sub-{subject}/ses-01", "sub-{subject}/ses-01[._]*"]
+
+    def test_output_path_naming_the_subject_is_taken_whole(self, tmp_path):
+        scope = self._scope(tmp_path, {
+            "output_path": "{work_dir}/AFNI_derivatives/{prefix}{subject}/ses-{session}/cards_output",
+            "required_files": ["{prefix}{subject}.results/QC_{prefix}{subject}/index.html"]})
+        assert scope == {"root": self._root("AFNI_derivatives"), "patterns": ["sub-{subject}/ses-01/cards_output"]}
+
+    def test_group_task_takes_its_folder_without_the_subjects_entries(self, tmp_path):
+        scope = self._scope(tmp_path, {"scope": "group", "output_path": "{work_dir}/quality_control/mriqc",
+                                       "required_files": ["group_*.html"]}, is_array=False)
+        assert scope == {"root": self._root("quality_control", "mriqc"), "patterns": ["*", "!sub-*"]}
+
+    def test_group_task_without_a_prefix_excludes_nothing(self, tmp_path):
+        from neuromaestro.pipeline.utils.hpc_utils import output_fingerprint_scope
+        with patch("neuromaestro.pipeline.utils.hpc_utils.checks_config_file",
+                   self._checks(tmp_path, {"t": {"output_path": "{work_dir}/group"}})):
+            scope = output_fingerprint_scope({"name": "t"}, {"project": "study"}, self.OUT, False)
+        assert scope["patterns"] == ["*"]
+
+    def test_task_without_an_entry_is_skipped(self, tmp_path):
+        assert self._scope(tmp_path, None) == {"skip": "no output check entry for this task"}
+
+    def test_project_without_a_checks_file_is_skipped(self, tmp_path):
+        entry = {"output_path": "{work_dir}/x/{prefix}{subject}"}
+        assert self._scope(tmp_path, entry, project="other") == {"skip": "no output check entry for this task"}
+
+    def test_check_that_names_no_subject_is_skipped(self, tmp_path):
+        scope = self._scope(tmp_path, {"output_path": "{work_dir}/x", "required_files": ["index.html"]})
+        assert scope == {"skip": "the task's output check names no subject"}
+
+    def test_scope_reaches_the_job_unchanged(self, tmp_path, scripts_dir):
+        import subprocess
+        from neuromaestro.pipeline.utils.hpc_utils import create_wrapper_script
+        scope = {"root": "/out/it's here", "patterns": ["sub-{subject}", "sub-{subject}[._]*"]}
+        with patch(PIPELINE_CONFIG_PATH, MOCK_CONFIG), patch(HPC_CONFIG_PATH, MOCK_HPC_CONFIG):
+            _wrapper, sections = create_wrapper_script(
+                script_path=scripts_dir / "afni_cards_preprocessing.sh", subjects_list=["001"],
+                input_dir="/in", output_dir="/out", work_dir=str(tmp_path / "work"),
+                task_config={"name": "t", "profile": "standard"}, project_config=MOCK_PROJECT_CONFIG,
+                output_scope=scope)
+        result = subprocess.run(["bash", "-c", sections["basic_paths"] + '\nprintf "%s" "$OUTPUT_FINGERPRINT_SCOPE"'],
+                                capture_output=True, text=True)
+        assert json.loads(result.stdout) == scope
+
+    def test_submission_exports_the_scope_of_the_task(self, tmp_path, scripts_dir):
+        checks = self._checks(tmp_path, {"cards_preprocess": {
+            "output_path": "{work_dir}/AFNI_derivatives/{prefix}{subject}/cards_output",
+            "required_files": ["index.html"]}})
+        project_config = {**MOCK_PROJECT_CONFIG, "scripts_dir": str(scripts_dir)}
+        with patch(PIPELINE_CONFIG_PATH, MOCK_CONFIG), patch(HPC_CONFIG_PATH, MOCK_HPC_CONFIG), \
+             patch("neuromaestro.pipeline.utils.hpc_utils.checks_config_file", checks):
+            from neuromaestro.pipeline.utils.hpc_utils import submit_slurm_job
+            submit_slurm_job(
+                script_name="afni_cards_preprocessing.sh", subjects="001,002", work_dir=str(tmp_path / "work"),
+                task_config={"name": "cards_preprocess", "profile": "standard", "array": True},
+                project_config=project_config, db_path=str(tmp_path / "db" / "pipeline_jobs.db"), dry_run=True,
+                input_dir="/data/input", output_dir=str(tmp_path / "output"), container_dir="/containers",
+                option_env={"project": "study", "prefix": "sub-", "session": "01"})
+        [wrapper] = (tmp_path / "work" / "log" / "wrapper").glob("*.sh")
+        line = next(l for l in wrapper.read_text().splitlines() if l.startswith("export OUTPUT_FINGERPRINT_SCOPE="))
+        scope = json.loads(line.split("=", 1)[1].strip("'"))
+        assert scope == {"root": os.path.abspath(str(tmp_path / "output" / "AFNI_derivatives")),
+                         "patterns": ["sub-{subject}/cards_output"]}
+
+    def test_config_key_cannot_shadow_the_scope(self, tmp_path, scripts_dir):
+        from neuromaestro.pipeline.utils.hpc_utils import create_wrapper_script
+        envir = {**MOCK_PROJECT_CONFIG["envir_dir"], "output_fingerprint_scope": "/x"}
+        with patch(PIPELINE_CONFIG_PATH, MOCK_CONFIG), patch(HPC_CONFIG_PATH, MOCK_HPC_CONFIG), \
+             pytest.raises(ValueError, match=r"\$OUTPUT_FINGERPRINT_SCOPE"):
+            create_wrapper_script(
+                script_path=scripts_dir / "afni_cards_preprocessing.sh", subjects_list=["001"],
+                input_dir="/in", output_dir="/out", work_dir=str(tmp_path / "work"),
+                task_config={"name": "t", "profile": "standard"},
+                project_config={**MOCK_PROJECT_CONFIG, "envir_dir": envir})

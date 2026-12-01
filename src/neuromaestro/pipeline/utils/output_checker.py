@@ -397,16 +397,13 @@ def load_checks_config(project_name: str,
     Return the path to <project_name>_checks.yaml.
     Raises FileNotFoundError if it does not exist.
     """
-    if checks_dir is None:
-        from .config_utils import get_config_dir
-        checks_dir = get_config_dir() / "results_check"
-
-    config_file = Path(checks_dir) / f"{project_name}_checks.yaml"
+    from .config_utils import checks_config_file
+    config_file = checks_config_file(project_name, checks_dir)
 
     if not config_file.exists():
         raise FileNotFoundError(
             f"Output checks config not found: {config_file}\n"
-            f"Create '{project_name}_checks.yaml' in {checks_dir} to enable "
+            f"Create '{project_name}_checks.yaml' in {config_file.parent} to enable "
             "resume and check-outputs for this project."
         )
 

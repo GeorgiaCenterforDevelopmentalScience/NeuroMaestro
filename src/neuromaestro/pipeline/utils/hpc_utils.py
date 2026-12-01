@@ -10,7 +10,7 @@ from typing import Dict, Any, List, Optional, Tuple
 import typer
 import yaml
 
-from .config_utils import get_config_dir, resolve_scripts_dir
+from .config_utils import checks_config_file, get_config_dir, resolve_scripts_dir
 from .detect_subjects import subject_id_error
 from .job_db import FINGERPRINT_MODES, normalize_fingerprint_mode
 
@@ -32,7 +32,7 @@ WRAPPER_ENV_NAMES = {
     "INPUT_DIR", "OUTPUT_DIR", "WORK_DIR",
     "LOG_DIR", "SUB_LOG_DIR", "LOG_PATH",
     "DB_PATH", "TASK_NAME", "SCRIPT_DIR", "EXECUTION_ID", "ENV_FILE",
-    "INPUT_FINGERPRINT", "INPUT_FINGERPRINT_PATHS", "CONTAINER_PATH",
+    "INPUT_FINGERPRINT", "INPUT_FINGERPRINT_PATHS", "OUTPUT_FINGERPRINT_SCOPE", "CONTAINER_PATH",
 }
 
 
@@ -83,6 +83,56 @@ def _input_fingerprint_settings(task_config: Optional[Dict[str, Any]],
             f"input_fingerprint '{mode}' is not one of: {', '.join(FINGERPRINT_MODES)}."
         )
     return mode, list(task_config.get("input_fingerprint_paths") or [])
+
+
+def _check_patterns(entry: Dict[str, Any]) -> List[str]:
+    specs = [*(entry.get("required_files") or []), *(entry.get("count_check") or {}).values()]
+    return [s if isinstance(s, str) else s.get("pattern", "") for s in specs if s]
+
+
+def _subject_anchor(pattern: str) -> Optional[str]:
+    """The pattern cut after its last component naming the subject or session, or None if it names no subject."""
+    parts = pattern.split("/")
+    if not any("{subject}" in p for p in parts):
+        return None
+    cut = max(i for i, p in enumerate(parts) if "{subject}" in p or "{session}" in p)
+    end = max(parts[cut].rfind(t) + len(t) for t in ("{subject}", "{session}") if t in parts[cut])
+    return "/".join(parts[:cut] + [parts[cut][:end]])
+
+
+def output_fingerprint_scope(task_config: Dict[str, Any], option_env: Optional[Dict[str, str]],
+                             output_dir: str, is_array: bool) -> Dict[str, Any]:
+    """Where a successful job's outputs are recorded, taken from the task's entry in the project's checks file."""
+    option_env = option_env or {}
+    try:
+        with open(checks_config_file(option_env.get("project", "")), encoding="utf-8") as f:
+            entry = (yaml.safe_load(f) or {}).get(task_config.get("name"))
+    except (OSError, RuntimeError, yaml.YAMLError):
+        entry = None
+    if not isinstance(entry, dict) or not entry.get("output_path"):
+        return {"skip": "no output check entry for this task"}
+
+    prefix = option_env.get("prefix") or ""
+
+    def fill(text):
+        return (text.replace("{work_dir}", output_dir).replace("{prefix}", prefix)
+                .replace("{session}", option_env.get("session") or ""))
+
+    parts = entry["output_path"].rstrip("/").split("/")
+    if not is_array:
+        # a group task owns its folder, except what the subjects' own jobs put there
+        return {"root": os.path.abspath(fill("/".join(parts))), "patterns": ["*", f"!{prefix}*"] if prefix else ["*"]}
+    first = next((i for i, p in enumerate(parts) if "{" in p.replace("{work_dir}", "")), len(parts))
+    root, rest = "/".join(parts[:first]), "/".join(parts[first:])
+    if "{subject}" in rest:
+        patterns = [rest]
+    else:
+        anchors = [_subject_anchor("/".join(filter(None, [rest, p]))) for p in _check_patterns(entry)]
+        # the anchor itself and its siblings named after it, such as sub-01.html next to sub-01/
+        patterns = list(dict.fromkeys(x for a in anchors if a for x in (a, a + "[._]*")))
+    if not patterns:
+        return {"skip": "the task's output check names no subject"}
+    return {"root": os.path.abspath(fill(root)), "patterns": [fill(p) for p in patterns]}
 
 
 def _ensure_hpc_config() -> dict:
@@ -631,6 +681,7 @@ def submit_slurm_job(
         option_env=option_env,
         slurm_args=slurm_args,
         execution_id=execution_id,
+        output_scope=output_fingerprint_scope(task_config, option_env, output_dir, bool(is_array_job)),
     )
 
     # Dry run mode
@@ -664,6 +715,7 @@ def create_wrapper_script(
     option_env: Optional[Dict[str, str]] = None,
     slurm_args: Optional[List[str]] = None,
     execution_id: Optional[int] = None,
+    output_scope: Optional[Dict[str, Any]] = None,
 ) -> Tuple[Path, Dict[str, str]]:
     """Generate minimal wrapper script that calls bash template"""
 
@@ -749,6 +801,8 @@ def create_wrapper_script(
     if fingerprint_paths:
         # expanded on the compute node, where the job's variables are set
         basic_paths.append(_export_line("INPUT_FINGERPRINT_PATHS", json.dumps(fingerprint_paths)))
+    if output_scope is not None:
+        basic_paths.append(_export_line("OUTPUT_FINGERPRINT_SCOPE", json.dumps(output_scope)))
     basic_paths_str = "\n".join(basic_paths)
 
     # Write minimal wrapper script

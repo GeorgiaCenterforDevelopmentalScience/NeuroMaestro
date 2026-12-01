@@ -20,6 +20,12 @@ def get_config() -> dict:
     return config
 
 
+def checks_config_file(project_name: str, checks_dir=None) -> Path:
+    """The project's output checks file, by default under the config dir's results_check/."""
+    base = Path(checks_dir) if checks_dir is not None else get_config_dir() / "results_check"
+    return base / f"{project_name}_checks.yaml"
+
+
 def resolve_scripts_dir(project_config: Optional[dict]) -> Path:
     """The project's scripts_dir, a relative one taken from the study directory that holds the config dir."""
     scripts_dir = Path((project_config or {}).get('scripts_dir', 'scripts'))

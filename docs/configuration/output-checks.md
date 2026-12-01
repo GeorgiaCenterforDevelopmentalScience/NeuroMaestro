@@ -88,9 +88,9 @@ Each entry in the list must resolve to at least one existing file.
 
 ```yaml
 volume:
-  output_path: "{work_dir}/AFNI_derivatives/{prefix}{subject}/ses-{session}/sswarp2/T1_results"
+  output_path: "{work_dir}/AFNI_derivatives/{prefix}{subject}/ses-{session}/sswarp2"
   required_files:
-    - pattern: "QC_anatSS.{prefix}{subject}.jpg"
+    - pattern: "T1_results/QC_anatSS.{prefix}{subject}.jpg"
       min_size_kb: 50
 ```
 
@@ -179,9 +179,9 @@ recon:
 
 # Intermed
 volume:
-  output_path: "{work_dir}/AFNI_derivatives/{prefix}{subject}/ses-{session}/sswarp2/T1_results"
+  output_path: "{work_dir}/AFNI_derivatives/{prefix}{subject}/ses-{session}/sswarp2"
   required_files:
-    - pattern: "QC_anatSS.{prefix}{subject}.jpg"
+    - pattern: "T1_results/QC_anatSS.{prefix}{subject}.jpg"
       min_size_kb: 50
 
 # Resting-state fMRI
@@ -199,15 +199,15 @@ rest_post:
 
 # Task fMRI
 cards_preprocess:
-  output_path: "{work_dir}/AFNI_derivatives/{prefix}{subject}/ses-{session}/cards_output/{prefix}{subject}.results/QC_{prefix}{subject}"
+  output_path: "{work_dir}/AFNI_derivatives/{prefix}{subject}/ses-{session}/cards_output"
   required_files:
-    - pattern: "index.html"
+    - pattern: "{prefix}{subject}.results/QC_{prefix}{subject}/index.html"
       min_size_kb: 50
 
 kidvid_preprocess:
-  output_path: "{work_dir}/AFNI_derivatives/{prefix}{subject}/ses-{session}/kidvid_output/{prefix}{subject}.results/QC_{prefix}{subject}"
+  output_path: "{work_dir}/AFNI_derivatives/{prefix}{subject}/ses-{session}/kidvid_output"
   required_files:
-    - pattern: "index.html"
+    - pattern: "{prefix}{subject}.results/QC_{prefix}{subject}/index.html"
       min_size_kb: 50
 
 # DWI
@@ -231,6 +231,7 @@ mriqc_preprocess:
       min_size_kb: 30
 
 mriqc_post:
+  scope: group
   output_path: "{work_dir}/quality_control/mriqc"
   required_files:
     - pattern: "group_*.html"
