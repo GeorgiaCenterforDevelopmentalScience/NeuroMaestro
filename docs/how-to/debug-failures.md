@@ -186,7 +186,7 @@ envir_dir:
 - A per-node `flock` guarantees only one job on a node copies the image. Other jobs wait and then reuse the same copy, so a burst of same-node jobs does not each copy in parallel.
 - If staging fails (see disk-full below), the job log says why and the job runs the network image.
 
-A script that runs `${CONTAINER_DIR}/${CONTAINER}` still reads the network image, so replace that with `${CONTAINER_PATH}`. The bundled `ds027` scripts keep the staging block they were published with and need no `stage_dir`.
+A script that runs `${CONTAINER_DIR}/${CONTAINER}` still reads the network image, so replace that with `${CONTAINER_PATH}`.
 
 If mount timeouts still appear (staging fell back to the network image), also:
 - Lower concurrency via `array_limit` on the task's resource profile in `hpc_config.yaml`
