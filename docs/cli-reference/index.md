@@ -17,7 +17,7 @@ title: CLI Reference
 | `neuromaestro generate-checks` | Generate a blank results-check config template |
 | `neuromaestro merge-logs` | Manually merge JSONL logs into the SQLite database |
 | `neuromaestro force-rebuild` | Rebuild a fresh database from all JSONL logs, including archived |
-| `neuromaestro check-changes` | List input files that changed after the jobs that read them |
+| `neuromaestro check-changes` | List input and output files that changed after the jobs that recorded them |
 | `neuromaestro generate-report` | Generate a standalone HTML report from the job database |
 | `python -m neuromaestro.pipeline.utils.job_db query_jobs` | Print recent job records from the database (the command `run` prints at the end) |
 | `neuromaestro-gui` | Launch the web-based GUI |

@@ -142,7 +142,7 @@ Use this when:
 
 ## `neuromaestro check-changes`
 
-Lists input files that changed after the latest successful job that read them. Every job records a fingerprint of its inputs when it starts (see [`input_fingerprint`](../configuration/project-config.md#input-fingerprint)), and `merge-logs` stores it in the database. This command compares those records with the files on disk now. It hashes nothing, so even a large study is checked quickly.
+Lists input and output files that changed after the latest successful job that recorded them. Every job records a fingerprint of its inputs when it starts (see [`input_fingerprint`](../configuration/project-config.md#input-fingerprint)), and every successful job a fingerprint of its outputs when it ends (see [Output fingerprints](../configuration/output-checks.md#output-fingerprints)). `merge-logs` stores both in the database. This command compares those records with the files on disk now. It hashes nothing, so even a large study is checked quickly.
 
 ```bash
 # Every task, subject and session in the database
@@ -161,18 +161,18 @@ neuromaestro check-changes --db-path /data/work/database/pipeline_jobs.db \
 | `--task` | Task(s) to check; repeatable; defaults to all |
 | `--subjects` | Subject list or file path; defaults to all |
 | `--session` | Session ID(s), comma-separated; defaults to all |
-| `--output`, `-o` | CSV file to write. Defaults to `input_changes_{timestamp}.csv` next to the database |
+| `--output`, `-o` | CSV file to write. Defaults to `file_changes_{timestamp}.csv` next to the database |
 
-Each changed file is reported as one of:
+Each changed file is reported with its role, `input` or `output`, and one of:
 
 | Change | Meaning |
 |--------|---------|
 | `modified` | Its size or modification time differs from the record |
 | `metadata` | Only its change time or inode differs. The content may be the same, for example after `chmod`, a copy that kept the timestamps, or a restore from backup |
 | `missing` | It was recorded but is gone |
-| `added` | It matches the job's input paths now but was not there when the job ran, such as a new run or a new session |
+| `added` | It matches the job's recorded paths now but was not there when the job ran, such as a new run or a new session |
 
-Only the latest successful job of each subject, task and session is checked, since its outputs are the ones on disk. Jobs submitted before input fingerprints, or with `input_fingerprint: off`, are counted but have no record to compare. The command only reads the database.
+Only the latest successful job of each subject, task and session is checked, since its outputs are the ones on disk. The terminal summary counts the changes per job, for example `input modified 1, output missing 2`. Jobs that recorded no files (submitted before fingerprints, or with `input_fingerprint: off` and no output check entry) are counted but have no record to compare. The command only reads the database.
 
 ---
 

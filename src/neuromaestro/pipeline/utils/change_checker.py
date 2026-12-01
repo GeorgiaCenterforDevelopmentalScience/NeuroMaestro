@@ -1,4 +1,4 @@
-"""Compare the input files recorded at job start with the files on disk now."""
+"""Compare the files each job recorded, its inputs at the start and its outputs at the end, with the disk now."""
 
 import csv
 import json
@@ -13,7 +13,9 @@ from .job_db import collect_files
 
 _NS = 10 ** 9
 
-CSV_FIELDS = ["task", "subject", "session", "job_id", "job_start", "change", "path",
+ROLES = ("input", "output")
+
+CSV_FIELDS = ["task", "subject", "session", "job_id", "job_start", "role", "change", "path",
               "recorded_size", "current_size", "recorded_mtime", "current_mtime"]
 
 
@@ -35,7 +37,7 @@ def _in_clause(column: str, values: Sequence[str], params: list) -> str:
 
 
 def latest_successful_jobs(conn, tasks=None, subjects=None, sessions=None) -> List[dict]:
-    """The latest successful job per subject, task and session, with the id of its input record if any."""
+    """The latest successful job per subject, task and session, with the ids of its input and output records."""
     params: list = []
     filters = ""
     if tasks:
@@ -47,7 +49,9 @@ def latest_successful_jobs(conn, tasks=None, subjects=None, sessions=None) -> Li
     sql = f"""
         SELECT js.id, js.subject, js.task_name, js.session, js.job_id, js.start_time,
                (SELECT MAX(fs.id) FROM job_file_sets fs
-                WHERE fs.job_status_id = js.id AND fs.role = 'input') AS set_id
+                WHERE fs.job_status_id = js.id AND fs.role = 'input') AS input_set_id,
+               (SELECT MAX(fs.id) FROM job_file_sets fs
+                WHERE fs.job_status_id = js.id AND fs.role = 'output') AS output_set_id
         FROM job_status js
         WHERE js.status = 'SUCCESS'
           AND js.start_time = (
@@ -110,7 +114,7 @@ def _change_row(kind: str, path: str, recorded: Optional[dict], current) -> dict
 
 def compare_file_set(root: str, patterns: List[str], recorded_files: List[dict],
                      stat_cache: dict, glob_cache: dict) -> List[dict]:
-    """Modified, metadata-only, missing and added files of one recorded input set."""
+    """Modified, metadata-only, missing and added files of one recorded file set."""
     changes = []
     recorded_paths = set()
     for recorded in recorded_files:
@@ -129,8 +133,8 @@ def compare_file_set(root: str, patterns: List[str], recorded_files: List[dict],
     return changes
 
 
-def check_input_changes(db_path: str, tasks=None, subjects=None, sessions=None) -> ChangeReport:
-    """Every input file changed since the latest successful job of each subject, task and session read it."""
+def check_changes(db_path: str, tasks=None, subjects=None, sessions=None) -> ChangeReport:
+    """Every recorded input and output file changed since the latest successful job of each subject, task and session."""
     conn = _connect_read_only(db_path)
     try:
         if not conn.execute("SELECT 1 FROM sqlite_master "
@@ -140,22 +144,24 @@ def check_input_changes(db_path: str, tasks=None, subjects=None, sessions=None) 
         stat_cache: dict = {}
         glob_cache: dict = {}
         for job in latest_successful_jobs(conn, tasks, subjects, sessions):
-            if job["set_id"] is None:
+            set_ids = {role: job[f"{role}_set_id"] for role in ROLES if job[f"{role}_set_id"] is not None}
+            if not set_ids:
                 report.unrecorded.append(job)
                 continue
-            file_set = conn.execute("SELECT root, patterns FROM job_file_sets WHERE id = ?",
-                                    (job["set_id"],)).fetchone()
-            recorded = [dict(r) for r in conn.execute(
-                "SELECT path, size, mtime_ns, ctime_ns, inode FROM job_files WHERE set_id = ?",
-                (job["set_id"],))]
             report.checked += 1
-            changes = compare_file_set(file_set["root"], json.loads(file_set["patterns"] or "[]"),
-                                       recorded, stat_cache, glob_cache)
-            report.rows.extend(
-                {"task": job["task_name"], "subject": job["subject"], "session": job["session"],
-                 "job_id": job["job_id"], "job_start": job["start_time"], **change}
-                for change in changes
-            )
+            for role, set_id in set_ids.items():
+                file_set = conn.execute("SELECT root, patterns FROM job_file_sets WHERE id = ?",
+                                        (set_id,)).fetchone()
+                recorded = [dict(r) for r in conn.execute(
+                    "SELECT path, size, mtime_ns, ctime_ns, inode FROM job_files WHERE set_id = ?",
+                    (set_id,))]
+                changes = compare_file_set(file_set["root"], json.loads(file_set["patterns"] or "[]"),
+                                           recorded, stat_cache, glob_cache)
+                report.rows.extend(
+                    {"task": job["task_name"], "subject": job["subject"], "session": job["session"],
+                     "job_id": job["job_id"], "job_start": job["start_time"], "role": role, **change}
+                    for change in changes
+                )
         return report
     finally:
         conn.close()
@@ -169,19 +175,20 @@ def save_csv(rows: List[dict], path: str) -> None:
 
 
 def summary_lines(report: ChangeReport, max_jobs: int = 20) -> List[str]:
-    lines = [f"Checked the inputs of {report.checked} job(s), the latest successful run "
+    lines = [f"Checked the files recorded by {report.checked} job(s), the latest successful run "
              "of each subject, task and session."]
     if report.unrecorded:
-        lines.append(f"{len(report.unrecorded)} more job(s) have no input record "
-                     "(submitted before input fingerprints, or with input_fingerprint: off).")
+        lines.append(f"{len(report.unrecorded)} more job(s) recorded no files "
+                     "(submitted before fingerprints, with input_fingerprint: off and no output check entry).")
     per_job: Dict[tuple, Dict[str, int]] = {}
     for row in report.rows:
         counts = per_job.setdefault((row["task"], row["subject"], row["session"]), {})
-        counts[row["change"]] = counts.get(row["change"], 0) + 1
+        kind = f"{row['role']} {row['change']}"
+        counts[kind] = counts.get(kind, 0) + 1
     if not per_job:
-        lines.append("No input changes found.")
+        lines.append("No changes found.")
         return lines
-    lines.append(f"Inputs changed since the job ran: {len(per_job)} job(s)")
+    lines.append(f"Files changed since the job ran: {len(per_job)} job(s)")
     for (task, subject, session), counts in list(per_job.items())[:max_jobs]:
         detail = ", ".join(f"{kind} {n}" for kind, n in counts.items())
         lines.append(f"  {task}  {subject}  session {session or '-'}: {detail}")

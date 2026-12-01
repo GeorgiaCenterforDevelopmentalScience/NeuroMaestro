@@ -612,19 +612,20 @@ def check_changes_cmd(
     subjects: Optional[str] = typer.Option(None, help="Subject list or file path. Defaults to all subjects."),
     session: Optional[str] = typer.Option(None, help="Session ID(s), comma-separated. Defaults to all sessions."),
     output: Optional[str] = typer.Option(None, "--output", "-o",
-        help="CSV file to write. Defaults to input_changes_<timestamp>.csv next to the database."),
+        help="CSV file to write. Defaults to file_changes_<timestamp>.csv next to the database."),
 ):
     """
-    List input files that changed after the latest successful job that read them.
+    List input and output files that changed after the latest successful job that recorded them.
 
-    Compares the size, modification time, change time and inode each job recorded
-    at its start with the files on disk now, and looks for files added since.
-    Nothing is hashed, so even a large study is checked quickly.
+    Compares the size, modification time, change time and inode each job recorded,
+    its inputs at the start and its outputs at the end, with the files on disk now,
+    and looks for files added since. Nothing is hashed, so even a large study is
+    checked quickly.
 
     Example:
       neuromaestro check-changes --db-path /data/work/database/pipeline_jobs.db
     """
-    from .utils.change_checker import check_input_changes, save_csv, summary_lines
+    from .utils.change_checker import check_changes, save_csv, summary_lines
 
     if not os.path.isfile(db_path):
         typer.echo(f"Error: no database at {db_path}. Check --db-path, or run merge-logs first.", err=True)
@@ -632,10 +633,10 @@ def check_changes_cmd(
 
     subject_list = _parse_subjects(subjects) if subjects else None
     sessions = [s.strip() for s in session.split(',') if s.strip()] if session else None
-    report = check_input_changes(db_path, tasks=tasks or None, subjects=subject_list, sessions=sessions)
+    report = check_changes(db_path, tasks=tasks or None, subjects=subject_list, sessions=sessions)
 
     if not report.has_records:
-        typer.echo("This database holds no input fingerprints yet. "
+        typer.echo("This database holds no file fingerprints yet. "
                    "Run merge-logs after jobs that recorded them.")
         return
 
@@ -644,7 +645,7 @@ def check_changes_cmd(
 
     if not output:
         stamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-        output = os.path.join(os.path.dirname(os.path.abspath(db_path)), f"input_changes_{stamp}.csv")
+        output = os.path.join(os.path.dirname(os.path.abspath(db_path)), f"file_changes_{stamp}.csv")
     save_csv(report.rows, output)
     typer.echo(f"Full list saved to: {output}")
 

@@ -3,12 +3,14 @@ test_change_checker.py
 
 Tests for pipeline/utils/change_checker.py and the check-changes command:
   - classify: modified, metadata only, missing, unchanged, whole-second comparison
-  - check_input_changes: latest successful job per subject, task and session,
-    added files, jobs without a record, filters, a database from before fingerprints
+  - check_changes: latest successful job per subject, task and session,
+    added files, jobs without a record, filters, a database from before fingerprints,
+    output records next to input records
   - check-changes: summary, CSV, missing database
 """
 
 import csv
+import json
 import os
 import re
 import sqlite3
@@ -19,7 +21,7 @@ import pytest
 from neuromaestro.pipeline.utils.change_checker import (
     CSV_FIELDS,
     ChangeReport,
-    check_input_changes,
+    check_changes,
     classify,
     summary_lines,
 )
@@ -89,7 +91,7 @@ def _merge(study):
 
 
 def _changes(study, **filters):
-    report = check_input_changes(str(study.db), **filters)
+    report = check_changes(str(study.db), **filters)
     return report, {(r["subject"], r["change"], os.path.basename(r["path"])) for r in report.rows}
 
 
@@ -183,22 +185,75 @@ class TestCheckInputChanges:
     def test_database_from_before_fingerprints_is_left_alone(self, tmp_path):
         db = tmp_path / "old.db"
         _old_database(db)
-        assert check_input_changes(str(db)).has_records is False
+        assert check_changes(str(db)).has_records is False
         conn = sqlite3.connect(db)
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         conn.close()
         assert "job_file_sets" not in tables
 
 
+class TestOutputChanges:
+
+    @pytest.fixture
+    def out(self, study):
+        root = study.db.parent.parent.parent / "out"
+        (root / "sub-001").mkdir(parents=True)
+        (root / "sub-001" / "result.nii.gz").write_bytes(b"result")
+        (root / "sub-001.html").write_text("<html>")
+        return root
+
+    @staticmethod
+    def _run(study, out, with_inputs=True):
+        common = dict(session="01", job_id="post_001", db_path=str(study.db))
+        log_job_start("001", "rest_post", input_dir=str(study.bids) if with_inputs else None,
+                      prefix="sub-", **common)
+        scope = {"root": str(out), "patterns": ["sub-{subject}", "sub-{subject}[._]*"]}
+        log_job_end("001", "rest_post", "SUCCESS", subjects="001", output_scope=json.dumps(scope), **common)
+        _merge(study)
+
+    @staticmethod
+    def _roles(report):
+        return {(r["role"], r["change"], os.path.basename(r["path"])) for r in report.rows}
+
+    def test_untouched_outputs_report_nothing(self, study, out):
+        self._run(study, out)
+        report = check_changes(str(study.db))
+        assert (report.checked, report.rows) == (1, [])
+
+    def test_deleted_and_added_outputs(self, study, out):
+        self._run(study, out)
+        (out / "sub-001" / "result.nii.gz").unlink()
+        (out / "sub-001" / "extra.tsv").write_text("x")
+        assert self._roles(check_changes(str(study.db))) == {
+            ("output", "missing", "result.nii.gz"), ("output", "added", "extra.tsv")}
+
+    def test_input_and_output_changes_of_one_job_are_told_apart(self, study, out):
+        self._run(study, out)
+        study.t1.write_bytes(b"re-converted")
+        (out / "sub-001.html").write_text("<html>edited by hand</html>")
+        report = check_changes(str(study.db))
+        assert self._roles(report) == {("input", "modified", "sub-001_T1w.nii.gz"),
+                                       ("output", "modified", "sub-001.html")}
+        assert "  rest_post  001  session 01: input modified 1, output modified 1" in summary_lines(report)
+
+    def test_job_with_only_an_output_record_is_checked(self, study, out):
+        self._run(study, out, with_inputs=False)
+        (out / "sub-001.html").unlink()
+        report = check_changes(str(study.db))
+        assert (report.checked, len(report.unrecorded)) == (1, 0)
+        assert self._roles(report) == {("output", "missing", "sub-001.html")}
+
+
 class TestSummary:
 
     def test_long_lists_are_cut_in_the_terminal(self):
-        rows = [{"task": "t", "subject": f"{i:03d}", "session": "01", "change": "modified"} for i in range(5)]
+        rows = [{"task": "t", "subject": f"{i:03d}", "session": "01", "role": "input", "change": "modified"}
+                for i in range(5)]
         lines = summary_lines(ChangeReport(has_records=True, checked=5, rows=rows), max_jobs=2)
         assert lines[-1] == "  ... and 3 more, see the CSV"
 
     def test_metadata_changes_are_explained(self):
-        rows = [{"task": "t", "subject": "001", "session": "01", "change": "metadata"}]
+        rows = [{"task": "t", "subject": "001", "session": "01", "role": "input", "change": "metadata"}]
         lines = summary_lines(ChangeReport(has_records=True, checked=1, rows=rows))
         assert lines[-1].startswith("'metadata' means only the change time or inode differs")
 
@@ -219,19 +274,19 @@ class TestCheckChangesCommand:
         out_csv = study.db.parent / "changes.csv"
         result, output = self._invoke("--db-path", str(study.db), "--output", str(out_csv))
         assert result.exit_code == 0, output
-        assert "Inputs changed since the job ran: 1 job(s)" in output
-        assert "rest_preprocess  001  session 01: missing 1" in output
+        assert "Files changed since the job ran: 1 job(s)" in output
+        assert "rest_preprocess  001  session 01: input missing 1" in output
         with open(out_csv, newline="", encoding="utf-8") as f:
             [row] = list(csv.DictReader(f))
-        assert (row["subject"], row["change"], row["current_size"]) == ("001", "missing", "")
+        assert (row["subject"], row["role"], row["change"], row["current_size"]) == ("001", "input", "missing", "")
 
     def test_default_csv_lands_next_to_the_database(self, study):
         _run(study)
         _merge(study)
         result, output = self._invoke("--db-path", str(study.db))
         assert result.exit_code == 0, output
-        assert "No input changes found." in output
-        [csv_file] = study.db.parent.glob("input_changes_*.csv")
+        assert "No changes found." in output
+        [csv_file] = study.db.parent.glob("file_changes_*.csv")
         assert csv_file.read_text(encoding="utf-8").splitlines() == [",".join(CSV_FIELDS)]
 
     def test_missing_database_is_an_error(self, tmp_path):
@@ -244,4 +299,4 @@ class TestCheckChangesCommand:
         _old_database(db)
         result, output = self._invoke("--db-path", str(db))
         assert result.exit_code == 0, output
-        assert "holds no input fingerprints yet" in output
+        assert "holds no file fingerprints yet" in output
