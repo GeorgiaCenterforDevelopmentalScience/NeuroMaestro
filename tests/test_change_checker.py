@@ -3,8 +3,8 @@ test_change_checker.py
 
 Tests for pipeline/utils/change_checker.py and the check-changes command:
   - classify: modified, metadata only, missing, unchanged, whole-second comparison
-  - check_changes: latest successful job per subject, task and session,
-    added files, jobs without a record, filters, a database from before fingerprints,
+  - check_changes: latest successful job per subject, task and session, and per task and session
+    for a group task, added files, jobs without a record, filters, a database from before fingerprints,
     output records next to input records
   - check-changes: summary, CSV, missing database
 """
@@ -81,14 +81,22 @@ def study(tmp_path):
     return SimpleNamespace(bids=bids, db=db, t1=bids / "sub-001" / "anat" / "sub-001_T1w.nii.gz")
 
 
-def _run(study, subject="001", task="rest_preprocess", job_id=None, status="SUCCESS"):
+def _run(study, subject="001", task="rest_preprocess", job_id=None, status="SUCCESS", subjects=None):
     common = dict(session="01", job_id=job_id or f"{task}_{subject}", db_path=str(study.db))
-    log_job_start(subject, task, input_dir=str(study.bids), prefix="sub-", **common)
+    log_job_start(subject, task, input_dir=str(study.bids), prefix="sub-", subjects=subjects, **common)
     log_job_end(subject, task, status, **common)
 
 
 def _merge(study):
     merge_json_to_db(str(study.db.parent / "json"), str(study.db))
+
+
+def _start_at(study, hours):
+    conn = sqlite3.connect(study.db)
+    for job_id, hour in hours.items():
+        conn.execute("UPDATE job_status SET start_time = ? WHERE job_id = ?", (f"2026-11-30T{hour}:00:00", job_id))
+    conn.commit()
+    conn.close()
 
 
 def _changes(study, **filters):
@@ -182,16 +190,38 @@ class TestCheckInputChanges:
         study.t1.write_bytes(b"version three!")
         _run(study, job_id="third", status="FAILED")
         _merge(study)
-        conn = sqlite3.connect(study.db)
-        for job_id, hour in (("first", 10), ("second", 11), ("third", 12)):
-            conn.execute("UPDATE job_status SET start_time = ? WHERE job_id = ?",
-                         (f"2026-11-30T{hour}:00:00", job_id))
-        conn.commit()
-        conn.close()
+        _start_at(study, {"first": 10, "second": 11, "third": 12})
         report, changes = _changes(study)
         assert report.checked == 1
         assert {r["job_id"] for r in report.rows} == {"second"}
         assert changes == {("001", "modified", "sub-001_T1w.nii.gz")}
+
+    @staticmethod
+    def _two_group_runs(study):
+        # a group job is logged under its first subject, and the second run leaves 001 out
+        _run(study, "001", task="mriqc_post", job_id="5001", subjects="001 002")
+        _run(study, "002", task="mriqc_post", job_id="5002", subjects="002")
+        _merge(study)
+        _start_at(study, {"5001": 10, "5002": 11})
+
+    def test_a_group_task_counts_only_its_latest_run_whichever_subject_it_starts_with(self, study):
+        self._two_group_runs(study)
+        study.t1.write_bytes(b"re-converted")
+        (study.bids / "dataset_description.json").write_text('{"Name": "x"}')
+        report, changes = _changes(study)
+        assert report.checked == 1
+        assert changes == {("002", "modified", "dataset_description.json")}
+
+    def test_subject_filter_does_not_bring_back_a_replaced_group_run(self, study):
+        self._two_group_runs(study)
+        study.t1.write_bytes(b"re-converted")
+        report, changes = _changes(study, subjects=["001"])
+        assert (report.checked, changes) == (0, set())
+
+    @pytest.mark.parametrize("job_id, group", [("5001", True), ("5000_3", False), ("1234[3].pbs01", False),
+                                               ("1234.pbs01", True), ("", False), (None, False)])
+    def test_group_jobs_are_told_apart_by_their_scheduler_id(self, job_id, group):
+        assert change_checker._is_group_job(job_id) is group
 
     def test_jobs_without_a_record_are_counted(self, study):
         common = dict(session="01", job_id="old", db_path=str(study.db))

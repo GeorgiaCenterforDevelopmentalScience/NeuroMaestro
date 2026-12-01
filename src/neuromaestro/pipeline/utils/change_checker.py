@@ -36,14 +36,17 @@ def _in_clause(column: str, values: Sequence[str], params: list) -> str:
     return f" AND {column} IN ({','.join('?' * len(values))})"
 
 
+def _is_group_job(job_id: Optional[str]) -> bool:
+    # the wrapper logs an array task as <array id>_<index> under SLURM, and PBS names it <id>[<index>]
+    return bool(job_id) and "_" not in job_id and "[" not in job_id
+
+
 def latest_successful_jobs(conn, tasks=None, subjects=None, sessions=None) -> List[dict]:
-    """The latest successful job per subject, task and session, with the ids of its input and output records."""
+    """The latest successful job per subject, task and session, or per task and session for a group task."""
     params: list = []
     filters = ""
     if tasks:
         filters += _in_clause("js.task_name", tasks, params)
-    if subjects:
-        filters += _in_clause("js.subject", subjects, params)
     if sessions:
         filters += _in_clause("js.session", sessions, params)
     sql = f"""
@@ -53,21 +56,19 @@ def latest_successful_jobs(conn, tasks=None, subjects=None, sessions=None) -> Li
                (SELECT MAX(fs.id) FROM job_file_sets fs
                 WHERE fs.job_status_id = js.id AND fs.role = 'output') AS output_set_id
         FROM job_status js
-        WHERE js.status = 'SUCCESS'
-          AND js.start_time = (
-              SELECT MAX(j2.start_time) FROM job_status j2
-              WHERE j2.status = 'SUCCESS'
-                AND j2.subject = js.subject AND j2.task_name = js.task_name
-                AND (j2.session = js.session OR (j2.session IS NULL AND js.session IS NULL)))
-          {filters}
-        ORDER BY js.task_name, js.subject, js.session, js.id
+        WHERE js.status = 'SUCCESS' {filters}
+        ORDER BY js.start_time, js.id
     """
     conn.row_factory = sqlite3.Row
     latest: Dict[tuple, dict] = {}
     for row in conn.execute(sql, params):
-        # a log merged twice gives two identical rows, the later one is kept
-        latest[(row["subject"], row["task_name"], row["session"])] = dict(row)
-    return list(latest.values())
+        # a group job is logged under its first subject, yet every run rewrites the task's group results
+        subject = None if _is_group_job(row["job_id"]) else row["subject"]
+        # in start order, so a later run, or the same log merged twice, replaces the earlier row
+        latest[(subject, row["task_name"], row["session"])] = dict(row)
+    # filtered only now, so a group run replaced by one starting with another subject stays replaced
+    jobs = [job for job in latest.values() if not subjects or job["subject"] in subjects]
+    return sorted(jobs, key=lambda job: (job["task_name"], job["subject"] or "", job["session"] or "", job["id"]))
 
 
 def classify(recorded: dict, current: Optional[os.stat_result]) -> Optional[str]:
@@ -144,7 +145,7 @@ def compare_file_set(root: str, patterns: List[str], recorded_files: List[dict],
 
 
 def check_changes(db_path: str, tasks=None, subjects=None, sessions=None) -> ChangeReport:
-    """Every recorded input and output file changed since the latest successful job of each subject, task and session."""
+    """Every recorded input and output file changed since the latest successful job, see latest_successful_jobs."""
     conn = _connect_read_only(db_path)
     try:
         if not conn.execute("SELECT 1 FROM sqlite_master "
@@ -186,7 +187,7 @@ def save_csv(rows: List[dict], path: str) -> None:
 
 def summary_lines(report: ChangeReport, max_jobs: int = 20) -> List[str]:
     lines = [f"Checked the files recorded by {report.checked} job(s), the latest successful run "
-             "of each subject, task and session."]
+             "of each subject, task and session (of each task and session for a group task)."]
     if report.unrecorded:
         lines.append(f"{len(report.unrecorded)} more job(s) recorded no files "
                      "(submitted before fingerprints were recorded, or without an output check entry).")

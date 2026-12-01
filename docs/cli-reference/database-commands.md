@@ -172,7 +172,7 @@ Each changed file is reported with its role, `input` or `output`, and one of:
 | `missing` | It was recorded but is gone |
 | `added` | It matches the job's recorded paths now but was not there when the job ran, such as a new run or a new session |
 
-Only the latest successful job of each subject, task and session is checked, since its outputs are the ones on disk. The terminal summary counts the changes per job, for example `input modified 1, output missing 2`. Jobs that recorded no files (submitted before fingerprints were recorded, or without an output check entry) are counted but have no record to compare. The command only reads the database.
+Only the latest successful job of each subject, task and session is checked, since its outputs are the ones on disk. A group task rewrites its results on every run, so only its latest successful run is checked, whichever subjects it covered. Its job is listed under the first subject it was given, which is also the subject `--subjects` matches. The terminal summary counts the changes per job, for example `input modified 1, output missing 2`. Jobs that recorded no files (submitted before fingerprints were recorded, or without an output check entry) are counted but have no record to compare. The command only reads the database.
 
 ---
 
