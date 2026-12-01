@@ -52,8 +52,8 @@ Every significant event is written as a JSON line (JSONL) with `fsync()` to surv
 | `pipeline_update` | Python (submit host) | All tasks submitted | status (COMPLETED/FAILED), total_jobs |
 | `wrapper_script` | Python (submit host) | Immediately after `sbatch` | task_name, job_id, full wrapper content split by section |
 | `start` | Bash → Python CLI (compute node) | Subject begins executing | subject, task, job_id, node |
-| `inputs` | Bash → Python CLI (compute node) | Right after `start`, unless `input_fingerprint` is `off` | mode, root, patterns, unmatched, n_files, total_bytes, elapsed_s, and per file: path, size, mtime_ns, ctime_ns, inode, sha256 (hash mode only), error |
-| `outputs` | Bash → Python CLI (compute node) | Right before `end` of a successful job, when the task has an output check entry | the same fields as `inputs` without sha256, plus n_written |
+| `inputs` | Bash → Python CLI (compute node) | Right after `start` | mode, root, patterns, unmatched, n_files, total_bytes, elapsed_s, and per file: path, size, mtime_ns, ctime_ns, inode, sha256 (files under 1 MB), error |
+| `outputs` | Bash → Python CLI (compute node) | Right before `end` of a successful job, when the task has an output check entry | the same fields as `inputs`, plus n_written |
 | `end` | Bash → Python CLI (compute node) | Subject finishes | subject, task, status, exit_code, duration_hours, error_msg |
 | `command_output` | Bash → Python CLI (compute node) | Script completes (not written for `unzip`) | last 50 lines of the job log, which holds the script's combined stdout and stderr, stored as `stdout` (`stderr` stays empty) |
 
@@ -164,7 +164,7 @@ CREATE TABLE job_files (
     mtime_ns       INTEGER,
     ctime_ns       INTEGER,
     inode          TEXT,       -- text, since inode numbers can exceed SQLite integers
-    sha256         TEXT,       -- hash mode only
+    sha256         TEXT,       -- files under 1 MB only
     error          TEXT
 );
 ```

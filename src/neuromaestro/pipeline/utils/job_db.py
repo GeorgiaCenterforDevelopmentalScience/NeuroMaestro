@@ -237,15 +237,12 @@ def _find_job_log(json_dir: str, job_id: Optional[str], subject: str,
     return None
 
 
-FINGERPRINT_MODES = ("stat", "hash", "off")
+# Files smaller than this are also hashed: sidecars, events and timing files, the ones most often edited in place
+HASH_LIMIT_BYTES = 1_000_000
+FINGERPRINT_MODE = "stat+sha256"
 
 # Relative to the job's INPUT_DIR: the subject's folder and the dataset-level sidecars it inherits
 DEFAULT_INPUT_PATTERNS = ("{prefix}{subject}", "*.json")
-
-
-def normalize_fingerprint_mode(value):
-    """YAML reads an unquoted `off` as False."""
-    return "off" if value is False else value
 
 
 def expand_patterns(patterns, subjects, prefix="", session=""):
@@ -285,7 +282,7 @@ def _relative_to(path, root):
     return path[len(prefix):].replace(os.sep, "/") if path.startswith(prefix) else path
 
 
-def _sha256(path):
+def file_sha256(path):
     digest = hashlib.sha256()
     with open(path, "rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
@@ -297,29 +294,29 @@ def _os_error(e: OSError) -> str:
     return f"{type(e).__name__}: {e.strerror or e}"
 
 
-def fingerprint_file(path, mode="stat"):
-    """Size, mtime, ctime and inode of one file, plus its sha256 in hash mode."""
+def fingerprint_file(path):
+    """Size, mtime, ctime and inode of one file, plus its sha256 when it is smaller than HASH_LIMIT_BYTES."""
     try:
         st = os.stat(path)
     except OSError as e:
         return {"error": _os_error(e)}
     entry = {"size": st.st_size, "mtime_ns": st.st_mtime_ns,
              "ctime_ns": st.st_ctime_ns, "inode": st.st_ino}
-    if mode == "hash":
+    if st.st_size < HASH_LIMIT_BYTES:
         try:
-            entry["sha256"] = _sha256(path)
+            entry["sha256"] = file_sha256(path)
         except OSError as e:
             entry["error"] = _os_error(e)
     return entry
 
 
-def _file_set_event(event, mode, root, patterns, started):
+def _file_set_event(event, root, patterns, started):
     paths, unmatched = collect_files(root, patterns)
-    files = [{"path": _relative_to(p, root), **fingerprint_file(p, mode)} for p in paths]
+    files = [{"path": _relative_to(p, root), **fingerprint_file(p)} for p in paths]
     return {
         "event": event,
         "timestamp": datetime.now().isoformat(),
-        "mode": mode,
+        "mode": FINGERPRINT_MODE,
         "root": root,
         "patterns": patterns,
         "unmatched": unmatched,
@@ -330,19 +327,19 @@ def _file_set_event(event, mode, root, patterns, started):
     }
 
 
-def fingerprint_inputs(input_dir, subjects, prefix="", session="", mode="stat", extra_patterns=()):
+def fingerprint_inputs(input_dir, subjects, prefix="", session="", extra_patterns=()):
     """The `inputs` event of one job: every file in its input scope with its fingerprint."""
     started = time.monotonic()
     root = os.path.normpath(os.path.abspath(input_dir))
     patterns = expand_patterns([*DEFAULT_INPUT_PATTERNS, *extra_patterns], subjects, prefix, session)
-    return _file_set_event("inputs", mode, root, patterns, started)
+    return _file_set_event("inputs", root, patterns, started)
 
 
 def fingerprint_outputs(scope, subjects, job_start_s):
     """The `outputs` event of one successful job: every file in its output scope, and how many it wrote."""
     started = time.monotonic()
     root = os.path.normpath(scope["root"])
-    event = _file_set_event("outputs", "stat", root, expand_patterns(scope["patterns"], subjects), started)
+    event = _file_set_event("outputs", root, expand_patterns(scope["patterns"], subjects), started)
     # whole seconds, as check-changes compares them
     event["n_written"] = sum(1 for f in event["files"] if f.get("mtime_ns", -1) // 10**9 >= int(job_start_s))
     return event
@@ -364,7 +361,7 @@ def _report_input_fingerprint(event):
     if event.get("error"):
         typer.echo(f"WARNING: input fingerprint failed: {event['error']}", err=True)
         return
-    typer.echo(f"Input fingerprint ({event['mode']}): {event['n_files']} files, "
+    typer.echo(f"Input fingerprint: {event['n_files']} files, "
                f"{event['total_bytes'] / 1e9:.2f} GB, {event['elapsed_s']:.2f} s")
     unmatched = event["unmatched"]
     if unmatched:
@@ -377,7 +374,7 @@ def _report_output_fingerprint(event):
     if event.get("error"):
         typer.echo(f"WARNING: output fingerprint failed: {event['error']}", err=True)
         return
-    typer.echo(f"Output fingerprint ({event['mode']}): {event['n_files']} files, "
+    typer.echo(f"Output fingerprint: {event['n_files']} files, "
                f"{event['total_bytes'] / 1e9:.2f} GB, {event['elapsed_s']:.2f} s, "
                f"{event['n_written']} written by this job")
     if not event["n_files"]:
@@ -404,16 +401,13 @@ def _append_fingerprint(json_file, label, build, fallback):
     return event
 
 
-def _append_input_fingerprint(json_file, input_dir, subjects, prefix, session, mode, fingerprint_paths):
+def _append_input_fingerprint(json_file, input_dir, subjects, prefix, session, fingerprint_paths):
     """Append the job's `inputs` event. Failing here is reported but never stops the job."""
-    if mode not in FINGERPRINT_MODES:
-        typer.echo(f"WARNING: unknown input fingerprint mode '{mode}', using 'stat'", err=True)
-        mode = "stat"
     event = _append_fingerprint(
         json_file, "input",
-        lambda: fingerprint_inputs(input_dir, subjects, prefix, session, mode,
+        lambda: fingerprint_inputs(input_dir, subjects, prefix, session,
                                    json.loads(fingerprint_paths) if fingerprint_paths else []),
-        {"event": "inputs", "mode": mode, "root": input_dir})
+        {"event": "inputs", "mode": FINGERPRINT_MODE, "root": input_dir})
     if event:
         _report_input_fingerprint(event)
 
@@ -431,7 +425,7 @@ def _append_output_fingerprint(json_file, output_scope, subjects):
     event = _append_fingerprint(
         json_file, "output",
         lambda: fingerprint_outputs(scope, subjects, _job_start_seconds(json_file)),
-        {"event": "outputs", "mode": "stat", "root": scope.get("root")})
+        {"event": "outputs", "mode": FINGERPRINT_MODE, "root": scope.get("root")})
     if event:
         _report_output_fingerprint(event)
 
@@ -448,7 +442,6 @@ def log_job_start(
     execution_id: Optional[int] = None,
     db_path: str = "pipeline_jobs.db",
     input_dir: Optional[str] = None,
-    fingerprint: str = "stat",
     fingerprint_paths: Optional[str] = None,
     subjects: Optional[str] = None,
     prefix: str = "",
@@ -486,9 +479,9 @@ def log_job_start(
         raise typer.Exit(1)
 
     # after the start record, so a failure here cannot cost the job its database entry
-    if input_dir and fingerprint != "off":
+    if input_dir:
         _append_input_fingerprint(json_file, input_dir, (subjects or "").split() or [subject],
-                                  prefix, session or "", fingerprint, fingerprint_paths)
+                                  prefix, session or "", fingerprint_paths)
 
 @app.command("log_end")
 @app.command("log_job_end")

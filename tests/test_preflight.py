@@ -307,22 +307,10 @@ class TestInputFingerprintKeys:
         pc.update(top)
         return pc
 
-    def test_valid_settings_pass(self):
-        pc = self._project(input_fingerprint="hash")
-        pc["tasks"]["rest_preprocess"].update(input_fingerprint="stat",
-                                              input_fingerprint_paths=["$CONTAINER_DIR/$CONTAINER"])
-        assert self._errors(pc) == []
-
-    def test_unquoted_off_is_valid(self):
-        assert self._errors(self._project(**yaml.safe_load("input_fingerprint: off"))) == []
-
-    @pytest.mark.parametrize("where", ["project", "task"])
-    def test_unknown_mode_is_an_error(self, where):
+    def test_valid_paths_pass(self):
         pc = self._project()
-        target = pc if where == "project" else pc["tasks"]["rest_preprocess"]
-        target["input_fingerprint"] = "sha512"
-        assert any("input_fingerprint must be one of stat, hash, off, not 'sha512'" in e
-                   for e in self._errors(pc))
+        pc["tasks"]["rest_preprocess"]["input_fingerprint_paths"] = ["$CONTAINER_DIR/$CONTAINER"]
+        assert self._errors(pc) == []
 
     @pytest.mark.parametrize("paths", ["$CONTAINER_DIR/$CONTAINER", [1], [""], {"a": "b"}])
     def test_paths_must_be_a_list_of_paths(self, paths):
@@ -339,6 +327,6 @@ class TestInputFingerprintKeys:
         gc = copy.deepcopy(MOCK_CONFIG)
         task = next(t for tasks in gc.values() if isinstance(tasks, list)
                     for t in tasks if isinstance(t, dict))
-        task["input_fingerprint"] = "sha512"
+        task["input_fingerprint_paths"] = "not a list"
         assert any(f"global config.yaml: task '{task['name']}'" in e
                    for e in self._errors(global_config=gc))

@@ -311,7 +311,6 @@ execute_script_with_logging() {
     [ -z "$ARRAY_INDEX" ] && fingerprint_subjects="${SUBJECTS:-$subject}"
 
     # Log start to JSON, then the fingerprint of the input files.
-    # Wrappers written before fingerprints existed export no INPUT_FINGERPRINT.
     python3 "$SCRIPT_DIR/utils/job_db.py" log_start \
         "$subject" "$task_name" \
         --log-file-path "$LOG_PATH" \
@@ -322,7 +321,6 @@ execute_script_with_logging() {
         --input-dir "$INPUT_DIR" \
         --prefix "${PREFIX:-}" \
         --subjects "$fingerprint_subjects" \
-        --fingerprint "${INPUT_FINGERPRINT:-stat}" \
         ${INPUT_FINGERPRINT_PATHS:+--fingerprint-paths "$INPUT_FINGERPRINT_PATHS"} \
         --db-path "$DB_PATH" 2>&1 | tee -a "$LOG_PATH"
     warn_if_failed "${PIPESTATUS[0]}" "log job start"

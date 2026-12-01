@@ -4,7 +4,7 @@
 ## [Unreleased]
 
 ### Added
-- Each job records a fingerprint of its input files when it starts, so that files changed afterwards can be found. Set with `input_fingerprint` in the project config.
+- Each job records a fingerprint of its input files when it starts, so that files changed afterwards can be found. Files under 1 MB, such as sidecars and event files, are recorded by their content too.
 - `merge-logs` keeps these fingerprints in the job database.
 - New `check-changes` command lists input files that changed after the job that read them.
 - Setting `stage_dir` in the project config copies each container image to the compute node before a job runs, which avoids mount timeouts when many jobs start at once.

@@ -1210,7 +1210,7 @@ class TestInputFingerprintMerge:
         [job] = _rows(db, "job_status")
         [file_set] = _rows(db, "job_file_sets")
         files = _rows(db, "job_files")
-        assert (file_set["job_status_id"], file_set["role"], file_set["mode"]) == (job["id"], "input", "stat")
+        assert (file_set["job_status_id"], file_set["role"], file_set["mode"]) == (job["id"], "input", "stat+sha256")
         assert file_set["root"] == str(bids)
         assert json.loads(file_set["patterns"]) == ["sub-001", "*.json"]
         assert file_set["n_files"] == len(files) == 2
@@ -1219,12 +1219,6 @@ class TestInputFingerprintMerge:
         st = os.stat(bids / "sub-001" / "anat" / "sub-001_T1w.nii.gz")
         assert (t1["size"], t1["mtime_ns"], t1["ctime_ns"], t1["inode"]) == (
             st.st_size, st.st_mtime_ns, st.st_ctime_ns, str(st.st_ino))
-        assert t1["sha256"] is None
-
-    def test_hash_is_stored(self, db, bids):
-        self._job(db, bids, fingerprint="hash")
-        self._merge(db)
-        t1 = next(f for f in _rows(db, "job_files") if f["path"].endswith("T1w.nii.gz"))
         assert t1["sha256"] == hashlib.sha256(b"t1").hexdigest()
 
     def test_job_without_inputs_gets_no_file_set(self, db):

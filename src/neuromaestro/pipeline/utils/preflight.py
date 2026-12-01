@@ -13,7 +13,6 @@ from pathlib import Path
 from typing import Dict, Any, List, Optional
 
 from .config_utils import get_config_dir
-from .job_db import FINGERPRINT_MODES, normalize_fingerprint_mode
 
 @dataclass
 class Issue:
@@ -84,12 +83,6 @@ class PreflightChecker:
         return {task["name"] for task in self._all_global_tasks()}
 
     def _check_fingerprint_keys(self, where: str, entry: Dict[str, Any], paths_allowed: bool = True) -> None:
-        mode = normalize_fingerprint_mode(entry.get("input_fingerprint"))
-        if mode is not None and mode not in FINGERPRINT_MODES:
-            self._err(
-                "schema",
-                f"{where}: input_fingerprint must be one of {', '.join(FINGERPRINT_MODES)}, not '{mode}'",
-            )
         if "input_fingerprint_paths" not in entry:
             return
         paths = entry["input_fingerprint_paths"]

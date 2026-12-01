@@ -142,7 +142,7 @@ Use this when:
 
 ## `neuromaestro check-changes`
 
-Lists input and output files that changed after the latest successful job that recorded them. Every job records a fingerprint of its inputs when it starts (see [`input_fingerprint`](../configuration/project-config.md#input-fingerprint)), and every successful job a fingerprint of its outputs when it ends (see [Output fingerprints](../configuration/output-checks.md#output-fingerprints)). `merge-logs` stores both in the database. This command compares those records with the files on disk now. It hashes nothing, so even a large study is checked quickly.
+Lists input and output files that changed after the latest successful job that recorded them. Every job records a fingerprint of its inputs when it starts (see [Input fingerprints](../configuration/project-config.md#input-fingerprint)), and every successful job a fingerprint of its outputs when it ends (see [Output fingerprints](../configuration/output-checks.md#output-fingerprints)). `merge-logs` stores both in the database. This command compares those records with the files on disk now. It hashes nothing, so even a large study is checked quickly.
 
 ```bash
 # Every task, subject and session in the database
@@ -172,7 +172,7 @@ Each changed file is reported with its role, `input` or `output`, and one of:
 | `missing` | It was recorded but is gone |
 | `added` | It matches the job's recorded paths now but was not there when the job ran, such as a new run or a new session |
 
-Only the latest successful job of each subject, task and session is checked, since its outputs are the ones on disk. The terminal summary counts the changes per job, for example `input modified 1, output missing 2`. Jobs that recorded no files (submitted before fingerprints, or with `input_fingerprint: off` and no output check entry) are counted but have no record to compare. The command only reads the database.
+Only the latest successful job of each subject, task and session is checked, since its outputs are the ones on disk. The terminal summary counts the changes per job, for example `input modified 1, output missing 2`. Jobs that recorded no files (submitted before fingerprints were recorded, or without an output check entry) are counted but have no record to compare. The command only reads the database.
 
 ---
 
@@ -323,7 +323,7 @@ One row per `sbatch` call. Stores the full wrapper script content split into sec
 
 ### `job_file_sets` and `job_files`: input and output fingerprints
 
-One `job_file_sets` row per job and role (`input` or `output`) that the job recorded (see [`input_fingerprint`](../configuration/project-config.md#input-fingerprint) and [Output fingerprints](../configuration/output-checks.md#output-fingerprints)), linked to its `job_status` row by `job_status_id`, and one `job_files` row per file with its size, modification time, change time, inode and, in hash mode, SHA-256. A database created before input fingerprints gains both tables the next time `merge-logs` runs. Schema documented in [Logging System & Resume](../internals/logging-resume.md#sqlite-tables).
+One `job_file_sets` row per job and role (`input` or `output`) that the job recorded (see [Input fingerprints](../configuration/project-config.md#input-fingerprint) and [Output fingerprints](../configuration/output-checks.md#output-fingerprints)), linked to its `job_status` row by `job_status_id`, and one `job_files` row per file with its size, modification time, change time, inode and, for files under 1 MB, SHA-256. A database created before input fingerprints gains both tables the next time `merge-logs` runs. Schema documented in [Logging System & Resume](../internals/logging-resume.md#sqlite-tables).
 
 ### Example Queries
 

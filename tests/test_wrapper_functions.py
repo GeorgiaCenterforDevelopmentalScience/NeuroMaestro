@@ -248,11 +248,9 @@ class TestFingerprintArguments:
     def test_settings_reach_log_start(self, tmp_path):
         paths = '["$STIMULUS_DIR/{prefix}{subject}"]'
         args = self._start_args(tmp_path, INPUT_DIR="/data/bids", PREFIX="sub-", SLURM_ARRAY_TASK_ID="1",
-                                SUBJECTS="001 002", INPUT_FINGERPRINT="hash",
-                                INPUT_FINGERPRINT_PATHS=paths)
+                                SUBJECTS="001 002", INPUT_FINGERPRINT_PATHS=paths)
         assert self._value(args, "--input-dir") == "/data/bids"
         assert self._value(args, "--prefix") == "sub-"
-        assert self._value(args, "--fingerprint") == "hash"
         assert self._value(args, "--fingerprint-paths") == paths
         assert self._value(args, "--subjects") == "001"
 
@@ -260,10 +258,8 @@ class TestFingerprintArguments:
         args = self._start_args(tmp_path, INPUT_DIR="/data/bids", SUBJECTS="001 002 003")
         assert self._value(args, "--subjects") == "001 002 003"
 
-    def test_wrapper_from_before_fingerprints_defaults_to_stat(self, tmp_path):
-        args = self._start_args(tmp_path, INPUT_DIR="/data/bids")
-        assert self._value(args, "--fingerprint") == "stat"
-        assert "--fingerprint-paths" not in args
+    def test_no_extra_paths_option_without_extra_paths(self, tmp_path):
+        assert "--fingerprint-paths" not in self._start_args(tmp_path, INPUT_DIR="/data/bids")
 
 
 class TestOutputFingerprintArguments:

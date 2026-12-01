@@ -746,17 +746,16 @@ class TestInputFingerprint:
         entry = next(f for f in inputs["files"] if f["path"] == "task-rest_bold.json")
         st = os.stat(bids / "task-rest_bold.json")
         assert entry == {"path": "task-rest_bold.json", "size": st.st_size, "mtime_ns": st.st_mtime_ns,
-                         "ctime_ns": st.st_ctime_ns, "inode": st.st_ino}
+                         "ctime_ns": st.st_ctime_ns, "inode": st.st_ino,
+                         "sha256": hashlib.sha256((bids / "task-rest_bold.json").read_bytes()).hexdigest()}
+        assert inputs["mode"] == "stat+sha256"
 
-    def test_hash_mode_adds_sha256(self, tmp_path, bids):
-        _start, inputs = _job_events(self._start(tmp_path, bids, fingerprint="hash"))
-        entry = next(f for f in inputs["files"] if f["path"] == "task-rest_bold.json")
-        assert entry["sha256"] == hashlib.sha256((bids / "task-rest_bold.json").read_bytes()).hexdigest()
-        assert inputs["mode"] == "hash"
-
-    def test_off_records_nothing(self, tmp_path, bids):
-        events = _job_events(self._start(tmp_path, bids, fingerprint="off"))
-        assert [e["event"] for e in events] == ["start"]
+    @pytest.mark.parametrize("size, hashed", [(999_999, True), (1_000_000, False)])
+    def test_only_files_under_1_mb_are_hashed(self, tmp_path, bids, size, hashed):
+        (bids / "sub-001" / "func" / "big.nii").write_bytes(b"x" * size)
+        _start, inputs = _job_events(self._start(tmp_path, bids))
+        entry = next(f for f in inputs["files"] if f["path"] == "sub-001/func/big.nii")
+        assert ("sha256" in entry) is hashed
 
     def test_without_an_input_dir_nothing_is_recorded(self, tmp_path):
         db_path = str(tmp_path / "db" / "pipeline_jobs.db")
@@ -794,7 +793,7 @@ class TestInputFingerprint:
 
     def test_summary_line_goes_to_the_job_log(self, tmp_path, bids, capsys):
         self._start(tmp_path, bids)
-        assert "Input fingerprint (stat): 4 files" in capsys.readouterr().out
+        assert "Input fingerprint: 4 files" in capsys.readouterr().out
 
     def test_failure_is_recorded_and_the_job_goes_on(self, tmp_path, bids, monkeypatch, capsys):
         job_db = importlib.import_module("neuromaestro.pipeline.utils.job_db")
@@ -815,8 +814,8 @@ class TestInputFingerprint:
         def denied(path):
             raise PermissionError(13, "Permission denied")
 
-        monkeypatch.setattr(job_db, "_sha256", denied)
-        _start, inputs = _job_events(self._start(tmp_path, bids, fingerprint="hash"))
+        monkeypatch.setattr(job_db, "file_sha256", denied)
+        _start, inputs = _job_events(self._start(tmp_path, bids))
         entry = next(f for f in inputs["files"] if f["path"] == "dataset_description.json")
         assert entry["size"] == 2
         assert entry["error"] == "PermissionError: Permission denied"
@@ -828,11 +827,6 @@ class TestInputFingerprint:
         _start, inputs = _job_events(self._start(tmp_path, bids))
         entry = next(f for f in inputs["files"] if f["path"] == "sub-001/anat/sub-001_T2w.nii.gz")
         assert entry["error"].startswith("FileNotFoundError")
-
-    def test_unknown_mode_falls_back_to_stat(self, tmp_path, bids, capsys):
-        _start, inputs = _job_events(self._start(tmp_path, bids, fingerprint="sha512"))
-        assert inputs["mode"] == "stat"
-        assert "unknown input fingerprint mode 'sha512'" in capsys.readouterr().err
 
     def test_later_events_still_find_the_log(self, tmp_path, bids):
         db_path = self._start(tmp_path, bids)
@@ -853,10 +847,9 @@ class TestInputFingerprint:
         result = CliRunner().invoke(app, [
             "log_start", "001", "rest", "--session", "01", "--job-id", "7_1", "--db-path", db_path,
             "--input-dir", str(bids), "--prefix", "sub-", "--subjects", "001 002",
-            "--fingerprint", "hash", "--fingerprint-paths", '["$STIM"]'])
+            "--fingerprint-paths", '["$STIM"]'])
         assert result.exit_code == 0, result.output
         _start, inputs = _job_events(db_path)
-        assert inputs["mode"] == "hash"
         assert {"sub-002/anat/sub-002_T1w.nii.gz", str(stim / "onsets.1D")} <= self._paths(inputs)
 
 
@@ -936,7 +929,7 @@ class TestOutputFingerprint:
     def test_summary_line_goes_to_the_job_log(self, tmp_path, results, capsys):
         self._run(tmp_path, _subject_scope(results))
         out = capsys.readouterr().out
-        assert "Output fingerprint (stat): 2 files" in out
+        assert "Output fingerprint: 2 files" in out
         assert "2 written by this job" in out
 
     def test_failed_job_records_no_outputs(self, tmp_path, results):

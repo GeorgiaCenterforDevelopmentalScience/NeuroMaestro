@@ -1359,28 +1359,6 @@ class TestInputFingerprintExport:
             )
         return sections
 
-    def test_stat_by_default(self, tmp_path, scripts_dir):
-        assert "export INPUT_FINGERPRINT='stat'" in self._sections(tmp_path, scripts_dir)["basic_paths"]
-
-    def test_project_setting_applies_to_the_task(self, tmp_path, scripts_dir):
-        sections = self._sections(tmp_path, scripts_dir, project_extra={"input_fingerprint": "hash"})
-        assert "export INPUT_FINGERPRINT='hash'" in sections["basic_paths"]
-
-    def test_task_setting_overrides_the_project(self, tmp_path, scripts_dir):
-        sections = self._sections(tmp_path, scripts_dir, task_extra={"input_fingerprint": "stat"},
-                                  project_extra={"input_fingerprint": "hash"})
-        assert "export INPUT_FINGERPRINT='stat'" in sections["basic_paths"]
-
-    def test_unquoted_off_in_yaml_is_off(self, tmp_path, scripts_dir):
-        # YAML reads a bare `off` as False, which must not fall through to the project setting
-        sections = self._sections(tmp_path, scripts_dir, task_extra=yaml.safe_load("input_fingerprint: off"),
-                                  project_extra={"input_fingerprint": "hash"})
-        assert "export INPUT_FINGERPRINT='off'" in sections["basic_paths"]
-
-    def test_unknown_mode_stops_the_submission(self, tmp_path, scripts_dir):
-        with pytest.raises(ValueError, match="input_fingerprint 'sha512'"):
-            self._sections(tmp_path, scripts_dir, task_extra={"input_fingerprint": "sha512"})
-
     def test_extra_paths_are_exported_unexpanded(self, tmp_path, scripts_dir):
         sections = self._sections(tmp_path, scripts_dir,
                                   task_extra={"input_fingerprint_paths": ["$STIMULUS_DIR/{prefix}{subject}"]})
@@ -1399,14 +1377,14 @@ class TestInputFingerprintExport:
     def test_no_paths_line_without_extra_paths(self, tmp_path, scripts_dir):
         assert "INPUT_FINGERPRINT_PATHS" not in self._sections(tmp_path, scripts_dir)["basic_paths"]
 
-    def test_settings_are_not_exported_as_task_parameters(self, tmp_path, scripts_dir):
-        sections = self._sections(tmp_path, scripts_dir, task_extra={
-            "input_fingerprint": "hash", "input_fingerprint_paths": ["$CONTAINER_DIR/$CONTAINER"]})
+    def test_extra_paths_are_not_exported_as_task_parameters(self, tmp_path, scripts_dir):
+        sections = self._sections(tmp_path, scripts_dir,
+                                  task_extra={"input_fingerprint_paths": ["$CONTAINER_DIR/$CONTAINER"]})
         assert "INPUT_FINGERPRINT" not in sections["task_params"]
 
-    def test_config_key_cannot_shadow_the_setting(self, tmp_path, scripts_dir):
-        envir = {**MOCK_PROJECT_CONFIG["envir_dir"], "input_fingerprint": "/x"}
-        with pytest.raises(ValueError, match=r"\$INPUT_FINGERPRINT"):
+    def test_config_key_cannot_shadow_the_extra_paths(self, tmp_path, scripts_dir):
+        envir = {**MOCK_PROJECT_CONFIG["envir_dir"], "input_fingerprint_paths": "/x"}
+        with pytest.raises(ValueError, match=r"\$INPUT_FINGERPRINT_PATHS"):
             self._sections(tmp_path, scripts_dir, project_extra={"envir_dir": envir})
 
 

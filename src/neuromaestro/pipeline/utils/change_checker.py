@@ -179,7 +179,7 @@ def summary_lines(report: ChangeReport, max_jobs: int = 20) -> List[str]:
              "of each subject, task and session."]
     if report.unrecorded:
         lines.append(f"{len(report.unrecorded)} more job(s) recorded no files "
-                     "(submitted before fingerprints, with input_fingerprint: off and no output check entry).")
+                     "(submitted before fingerprints were recorded, or without an output check entry).")
     per_job: Dict[tuple, Dict[str, int]] = {}
     for row in report.rows:
         counts = per_job.setdefault((row["task"], row["subject"], row["session"]), {})
