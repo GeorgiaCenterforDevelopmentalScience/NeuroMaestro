@@ -1,7 +1,7 @@
 prefix: "sub-"
 
 # Scripts directory
-scripts_dir: "/scratch/qy49547/open_dataset/scripts"
+scripts_dir: "scripts/ds027"
 
 # Database configuration
 database:

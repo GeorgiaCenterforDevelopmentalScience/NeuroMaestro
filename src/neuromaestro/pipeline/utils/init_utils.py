@@ -3,13 +3,7 @@ from pathlib import Path
 
 
 def init_project_templates(config_dir: Path) -> list[str]:
-    """Copy bundled config and script templates into config_dir.
-
-    Script templates are placed at config_dir.parent/scripts/ to mirror
-    the expected study layout: study_root/{config,scripts}/.
-
-    Returns a list of copied item names for caller reporting.
-    """
+    """Copy the bundled configs into config_dir and the template and ds027 scripts into scripts/ beside it."""
     pkg_root = Path(__file__).parent.parent.parent
     src_config = pkg_root / "config"
 
@@ -28,11 +22,13 @@ def init_project_templates(config_dir: Path) -> list[str]:
             shutil.copytree(src, config_dir / subdir, dirs_exist_ok=True)
             copied.append(f"{subdir}/")
 
-    template_scripts = pkg_root / "scripts" / "template"
-    if template_scripts.exists():
-        scripts_out = config_dir.parent / "scripts"
-        scripts_out.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(template_scripts, scripts_out, dirs_exist_ok=True)
-        copied.append("scripts/")
+    # the template's config uses scripts/, ds027's uses scripts/ds027
+    scripts_out = config_dir.parent / "scripts"
+    for bundle, dest, label in (("template", scripts_out, "scripts/"),
+                                ("ds027", scripts_out / "ds027", "scripts/ds027/")):
+        src = pkg_root / "scripts" / bundle
+        if src.exists():
+            shutil.copytree(src, dest, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__"))
+            copied.append(label)
 
     return copied

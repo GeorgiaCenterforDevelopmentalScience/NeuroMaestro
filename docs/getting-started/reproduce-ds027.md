@@ -56,7 +56,7 @@ for s in $(tail -n +2 "$BIDS_DIR/participants.tsv" | cut -f1 | head -30); do
 done
 ```
 
-`$BIDS_DIR` is what you pass as `--input`, and `/path/to/ds027_out` is what you pass as `--output`. Putting the data elsewhere still runs, but the `recon` check in Step 8 then finds nothing and reports every participant as missing raw data.
+`$BIDS_DIR` is what you pass as `--input`, and `/path/to/ds027_out` is what you pass as `--output`. Putting the data elsewhere still runs, but the `recon` check in Step 7 then finds nothing and reports every participant as missing raw data.
 
 ---
 
@@ -66,7 +66,7 @@ done
 neuromaestro init /path/to/ds027_study
 ```
 
-`neuromaestro init` copies every bundled project config and check file, so `ds027_config.yaml` and `ds027_checks.yaml` are already in place:
+`neuromaestro init` copies every bundled project config and check file, so `ds027_config.yaml` and `ds027_checks.yaml` are already in place. It also copies the `ds027` scripts, 13 task scripts plus `make_afni_timing.py` for Step 3, into `scripts/ds027/`, where the config's `scripts_dir` already points:
 
 ```
 /path/to/ds027_study/
@@ -78,6 +78,7 @@ neuromaestro init /path/to/ds027_study
 │   └── results_check/
 │       └── ds027_checks.yaml
 └── scripts/
+    └── ds027/                      ← its scripts
 ```
 
 `config.yaml` already defines the `emomatching`, `stopsignal`, and `workingmemory` staged sections, so no edits are needed there.
@@ -88,13 +89,12 @@ neuromaestro init /path/to/ds027_study
 
 | Field | Shipped value | What it needs to be |
 |-------|--------------|---------------------|
-| `scripts_dir` | a site path | Where you put the `ds027` scripts (Step 3) |
 | `envir_dir.container_dir` | a site path | Directory holding the `.sif` containers |
 | `envir_dir.virtual_envir` | a site path | The Python environment used on compute nodes |
 | `envir_dir.template_dir`, `atlas_dir` | a site path | Your AFNI and atlas template directory |
 | `envir_dir.freesurfer_dir` | a site path | Directory containing `license.txt` |
 | `envir_dir.config_dir` | a site path | BIDS App config directory |
-| `envir_dir.stimulus_dir` | a site path | Timing files generated in Step 4 |
+| `envir_dir.stimulus_dir` | a site path | Timing files generated in Step 3 |
 
 The `global_python` and `modules` blocks use Lmod module names from the original cluster (`ml AFNI/24.3.06-foss-2023a` and similar). Substitute the module names your site actually provides. See [Project Config Guide](../configuration/project-config.md).
 
@@ -104,24 +104,12 @@ Resource profiles come from `hpc_config.yaml`, which is cluster-wide rather than
 
 ---
 
-## Step 3: Install the analysis scripts
+## Step 3: Generate the AFNI timing files
 
-`neuromaestro init` copies only the `template` scripts. The `ds027` scripts ship inside the installed package and need to be copied out:
-
-```bash
-python -c "import neuromaestro, pathlib; print(pathlib.Path(neuromaestro.__file__).parent / 'scripts' / 'ds027')"
-```
-
-Copy that directory to wherever you pointed `scripts_dir`. It contains 13 task scripts, one per task, plus `make_afni_timing.py` for Step 4.
-
----
-
-## Step 4: Generate the AFNI timing files
-
-The three task fMRI pipelines are AFNI based and consume `stim_times` files rather than the BIDS `events.tsv` directly. `make_afni_timing.py`, copied out with the other `ds027` scripts in Step 3, converts them and writes one `.1D` per condition per subject. Set `ROOT` to the BIDS directory from Step 1 and `OUT_DIR` to where the timing files should go, at the top of the script, then run it:
+The three task fMRI pipelines are AFNI based and consume `stim_times` files rather than the BIDS `events.tsv` directly. `make_afni_timing.py`, copied into `scripts/ds027/` in Step 2, converts them and writes one `.1D` per condition per subject. Set `ROOT` to the BIDS directory from Step 1 and `OUT_DIR` to where the timing files should go, at the top of the script, then run it:
 
 ```bash
-python3 make_afni_timing.py
+python3 /path/to/ds027_study/scripts/ds027/make_afni_timing.py
 ```
 
 Point `envir_dir.stimulus_dir` at `OUT_DIR`. The scripts expect one subdirectory per subject, named with the full BIDS ID (`sub-0001`).
@@ -132,7 +120,7 @@ Without these files, the `emomatching`, `stopsignal`, and `workingmemory` tasks 
 
 ---
 
-## Step 5: Build the subject list
+## Step 4: Build the subject list
 
 ```bash
 neuromaestro detect-subjects /path/to/ds027_out/ds027/BIDS --prefix "sub-" --output subjects.txt
@@ -142,7 +130,7 @@ This writes bare IDs (`0001`, `0002`, ...). The reference run used the first 30.
 
 ---
 
-## Step 6: Dry-run
+## Step 5: Dry-run
 
 ```bash
 neuromaestro run \
@@ -164,7 +152,7 @@ The printed DAG plan should list 13 tasks. Preflight catches config errors here,
 
 ---
 
-## Step 7: Submit
+## Step 6: Submit
 
 Drop `--dry-run` and the same command submits the run:
 
@@ -187,7 +175,7 @@ Nine tasks are submitted as 30-element array jobs. The three staged postprocess 
 
 ---
 
-## Step 8: Verify
+## Step 7: Verify
 
 **Merge the JSONL logs into the database.** The positional argument is the directory that contains `database/`. With the bundle's default `db_path` of `$WORK_DIR/database/pipeline_jobs.db`, that is your `--work` value **without** the project name appended:
 

@@ -62,7 +62,8 @@ This creates:
 │       ├── template_checks.yaml
 │       └── (the other bundled checks)
 └── scripts/
-    └── (template .sh scripts)
+    ├── (template .sh scripts)
+    └── ds027/                 (scripts of the published example)
 ```
 
 All bundled config and check files are copied, not just the template. Copy `template_config.yaml` to `{your_project}_config.yaml` and `template_checks.yaml` to `{your_project}_checks.yaml`, then edit those. The rest are reference bundles and are described in [Dev & Test Config Modes](../internals/dev-test-configs.md). One of them, `ds027`, is a complete published run you can reproduce from public data (see [Reproduce the Published Example](reproduce-ds027.md)).

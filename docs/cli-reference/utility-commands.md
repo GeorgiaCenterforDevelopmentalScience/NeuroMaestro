@@ -55,7 +55,8 @@ Creates the following layout under the given directory:
 │   ├── project_config/
 │   └── results_check/
 └── scripts/
-    └── (template .sh scripts)
+    ├── (template .sh scripts)
+    └── ds027/                 (scripts of the published example)
 ```
 
 Pass `--config-dir /scratch/my_study/config` in all subsequent `neuromaestro` commands, or set `$NEUROMAESTRO_CONFIG_DIR` once to skip it (see [Getting Started](../getting-started/index.md#step-1-initialise-your-config-directory)).

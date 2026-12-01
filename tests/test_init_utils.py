@@ -56,6 +56,25 @@ class TestInitProjectTemplates:
         # the regression: scripts must sit beside config_dir, not inside it
         assert not (config_dir / "scripts").exists()
 
+    def test_ds027_config_finds_its_copied_scripts(self, tmp_path):
+        from unittest.mock import patch
+        import yaml
+        import neuromaestro
+        from neuromaestro.pipeline.utils.config_utils import resolve_scripts_dir
+        from neuromaestro.pipeline.utils.init_utils import init_project_templates
+        config_dir = tmp_path / "study" / "config"
+        copied = init_project_templates(config_dir)
+
+        assert "scripts/ds027/" in copied
+        ds027 = yaml.safe_load((config_dir / "project_config" / "ds027_config.yaml").read_text(encoding="utf-8"))
+        with patch("neuromaestro.pipeline.utils.config_utils._config_dir", config_dir):
+            scripts_dir = resolve_scripts_dir(ds027)
+        bundled = Path(neuromaestro.__file__).parent / "scripts" / "ds027"
+        names = {p.name for p in bundled.iterdir() if p.name != "__pycache__"}
+        assert names and names <= {p.name for p in scripts_dir.iterdir()}
+        # ds027 keeps its own folder instead of mixing into the template scripts
+        assert not (tmp_path / "study" / "scripts" / "emomatching_preprocess.sh").exists()
+
     def test_idempotent_on_repeat_call(self, tmp_path):
         from neuromaestro.pipeline.utils.init_utils import init_project_templates
         config_dir = tmp_path / "config"
