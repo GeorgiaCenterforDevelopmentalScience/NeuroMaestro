@@ -1447,6 +1447,26 @@ class TestOutputFingerprintScope:
             scope = output_fingerprint_scope({"name": "t"}, {"project": "study"}, self.OUT, False)
         assert scope["patterns"] == ["*"]
 
+    def _group_scope(self, tmp_path, checks):
+        from neuromaestro.pipeline.utils.hpc_utils import output_fingerprint_scope
+        with patch("neuromaestro.pipeline.utils.hpc_utils.checks_config_file", self._checks(tmp_path, checks)):
+            return output_fingerprint_scope({"name": "t"}, {"project": "study", "prefix": "sub-"}, self.OUT, False)
+
+    def test_group_task_sharing_its_folder_takes_only_the_files_its_checks_name(self, tmp_path):
+        # the subjects' MRIQC runs also write dataset_description.json and logs/ there
+        scope = self._group_scope(tmp_path, {
+            "t": {"scope": "group", "output_path": "{work_dir}/quality_control/mriqc",
+                  "required_files": [{"pattern": "group_*.html", "min_size_kb": 30}, "reports/summary.tsv"]},
+            "per_subject": {"output_path": "{work_dir}/quality_control/mriqc/", "required_files": ["sub-{subject}*.html"]}})
+        assert scope == {"root": self._root("quality_control", "mriqc"),
+                         "patterns": ["group_*", "group_*[._]*", "reports/summary", "reports/summary[._]*"]}
+
+    def test_group_task_sharing_its_folder_without_check_patterns_is_skipped(self, tmp_path):
+        scope = self._group_scope(tmp_path, {
+            "t": {"scope": "group", "output_path": "{work_dir}/qc"},
+            "per_subject": {"output_path": "{work_dir}/qc/sub-{subject}", "required_files": ["report.html"]}})
+        assert scope == {"skip": "the task's output check names no files"}
+
     def test_task_without_an_entry_is_skipped(self, tmp_path):
         assert self._scope(tmp_path, None) == {"skip": "no output check entry for this task"}
 

@@ -85,15 +85,32 @@ def _subject_anchor(pattern: str) -> Optional[str]:
     return "/".join(parts[:cut] + [parts[cut][:end]])
 
 
+def _file_stem(pattern: str) -> Optional[str]:
+    """The pattern with its file name cut at the first dot, as group_*.html gives group_*."""
+    head, _, name = pattern.rpartition("/")
+    stem = name.split(".", 1)[0]
+    if not stem:
+        return None
+    return f"{head}/{stem}" if head else stem
+
+
+def _shares_folder(checks: Dict[str, Any], name: str, folder: str) -> bool:
+    """Whether another task's checks point at this folder or into it."""
+    return any(other != name and isinstance(entry, dict) and entry.get("output_path")
+               and (entry["output_path"].rstrip("/") + "/").startswith(folder + "/")
+               for other, entry in checks.items())
+
+
 def output_fingerprint_scope(task_config: Dict[str, Any], option_env: Optional[Dict[str, str]],
                              output_dir: str, is_array: bool) -> Dict[str, Any]:
     """Where a successful job's outputs are recorded, taken from the task's entry in the project's checks file."""
     option_env = option_env or {}
     try:
         with open(checks_config_file(option_env.get("project", "")), encoding="utf-8") as f:
-            entry = (yaml.safe_load(f) or {}).get(task_config.get("name"))
+            checks = yaml.safe_load(f) or {}
     except (OSError, RuntimeError, yaml.YAMLError):
-        entry = None
+        checks = {}
+    entry = checks.get(task_config.get("name")) if isinstance(checks, dict) else None
     if not isinstance(entry, dict) or not entry.get("output_path"):
         return {"skip": "no output check entry for this task"}
 
@@ -105,8 +122,16 @@ def output_fingerprint_scope(task_config: Dict[str, Any], option_env: Optional[D
 
     parts = entry["output_path"].rstrip("/").split("/")
     if not is_array:
-        # a group task owns its folder, except what the subjects' own jobs put there
-        return {"root": os.path.abspath(fill("/".join(parts))), "patterns": ["*", f"!{prefix}*"] if prefix else ["*"]}
+        folder = "/".join(parts)
+        if not _shares_folder(checks, task_config.get("name"), folder):
+            # a group task owns its folder, except what the subjects' own jobs put there
+            return {"root": os.path.abspath(fill(folder)), "patterns": ["*", f"!{prefix}*"] if prefix else ["*"]}
+        # where other tasks write too, as MRIQC's subject runs do, only the files its checks name and those beside them
+        stems = [s for s in map(_file_stem, _check_patterns(entry)) if s]
+        if not stems:
+            return {"skip": "the task's output check names no files"}
+        return {"root": os.path.abspath(fill(folder)),
+                "patterns": list(dict.fromkeys(fill(x) for s in stems for x in (s, s + "[._]*")))}
     first = next((i for i, p in enumerate(parts) if "{" in p.replace("{work_dir}", "")), len(parts))
     root, rest = "/".join(parts[:first]), "/".join(parts[first:])
     if "{subject}" in rest:

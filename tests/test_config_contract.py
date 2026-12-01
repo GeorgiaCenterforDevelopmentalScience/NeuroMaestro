@@ -12,6 +12,8 @@ minimal subset, so a mock may cover fewer sections and use different numbers,
 but it may not use a section, field, profile or script that does not exist.
 """
 
+import os
+
 import yaml
 import pytest
 from pathlib import Path
@@ -244,3 +246,21 @@ def test_bundled_afni_tasks_record_the_folder_their_script_writes(checks_file):
             scope = output_fingerprint_scope({"name": name}, {"project": "p", "prefix": "sub-", "session": "01"},
                                              "/out", True)
             assert scope["patterns"] == [f"sub-{{subject}}/{session}{_AFNI_FOLDERS[name]}"], name
+
+
+@pytest.mark.parametrize("checks_file", sorted((_PKG / "config" / "results_check").glob("*_checks.yaml")),
+                         ids=lambda p: p.name)
+def test_bundled_mriqc_group_task_records_only_its_group_files(tmp_path, checks_file):
+    from neuromaestro.pipeline.utils.hpc_utils import output_fingerprint_scope
+    from neuromaestro.pipeline.utils.job_db import collect_files
+    qc = tmp_path / "quality_control" / "mriqc"
+    # every MRIQC run, a subject's too, rewrites dataset_description.json and adds to logs/
+    for rel in ("group_T1w.html", "group_bold.tsv", "dataset_description.json", "logs/config-1.toml",
+                "sub-001_T1w.html", "sub-001/anat/sub-001_T1w.json"):
+        (qc / rel).parent.mkdir(parents=True, exist_ok=True)
+        (qc / rel).write_text("x")
+    with patch("neuromaestro.pipeline.utils.hpc_utils.checks_config_file", lambda project: checks_file):
+        scope = output_fingerprint_scope({"name": "mriqc_post"}, {"project": "p", "prefix": "sub-", "session": "01"},
+                                         str(tmp_path), False)
+    files, _ = collect_files(scope["root"], scope["patterns"])
+    assert sorted(os.path.relpath(f, qc).replace(os.sep, "/") for f in files) == ["group_T1w.html", "group_bold.tsv"]
