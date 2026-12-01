@@ -1254,6 +1254,23 @@ class TestInputFingerprintMerge:
         assert len(_rows(new_db, "job_file_sets")) == 1
         assert len(_rows(new_db, "job_files")) == 2
 
+    def test_outputs_become_a_file_set_of_their_own(self, db, bids, tmp_path):
+        from neuromaestro.pipeline.utils.job_db import log_job_start, log_job_end
+        out = tmp_path / "out"
+        (out / "sub-001").mkdir(parents=True)
+        (out / "sub-001" / "result.nii.gz").write_bytes(b"result")
+        common = dict(session="01", job_id="9_1", db_path=str(db))
+        log_job_start("001", "rest", input_dir=str(bids), prefix="sub-", **common)
+        log_job_end("001", "rest", "SUCCESS", subjects="001",
+                    output_scope=json.dumps({"root": str(out), "patterns": ["sub-{subject}"]}), **common)
+        self._merge(db)
+        [job] = _rows(db, "job_status")
+        sets = {s["role"]: s for s in _rows(db, "job_file_sets")}
+        assert set(sets) == {"input", "output"}
+        assert (sets["output"]["job_status_id"], sets["output"]["root"]) == (job["id"], str(out))
+        [result] = [f for f in _rows(db, "job_files") if f["set_id"] == sets["output"]["id"]]
+        assert result["path"] == "sub-001/result.nii.gz"
+
 
 if __name__ == '__main__':
     pytest.main([__file__, '-v', '-s'])

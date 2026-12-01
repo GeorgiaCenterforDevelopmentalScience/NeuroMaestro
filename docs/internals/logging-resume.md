@@ -139,14 +139,14 @@ CREATE TABLE wrapper_scripts (
     task_script     TEXT
 );
 
--- One row per job that recorded an input fingerprint
+-- One row per job and role that recorded a fingerprint
 CREATE TABLE job_file_sets (
     id             INTEGER PRIMARY KEY,
     job_status_id  INTEGER,    -- links to job_status.id
-    role           TEXT,       -- input
+    role           TEXT,       -- input / output
     recorded_at    TEXT,
     mode           TEXT,       -- stat / hash
-    root           TEXT,       -- the job's INPUT_DIR
+    root           TEXT,       -- the job's INPUT_DIR, or the folder of its output check
     patterns       TEXT,       -- JSON list, as expanded on the compute node
     unmatched      TEXT,       -- JSON list of patterns that matched nothing
     n_files        INTEGER,

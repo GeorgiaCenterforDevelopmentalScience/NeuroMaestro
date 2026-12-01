@@ -218,6 +218,8 @@ def _merge_jobs(task_dir, conn, job_ids=None, archive=True):
 
             if "inputs" in records:
                 _insert_file_set(conn, row_id, "input", records["inputs"])
+            if "outputs" in records:
+                _insert_file_set(conn, row_id, "output", records["outputs"])
 
             conn.commit()
 

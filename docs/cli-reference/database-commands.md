@@ -321,9 +321,9 @@ One row per subject per task per run, written when the analysis script finishes.
 
 One row per `sbatch` call. Stores the full wrapper script content split into sections so the exact submission environment can always be reconstructed. Also carries `execution_id` to link back to the pipeline run. Schema documented in [Logging System & Resume](../internals/logging-resume.md#sqlite-tables). `task_script` keeps the task script as it was when the job was submitted, so options written directly in the script are recorded too. A database created by version 1.0 lacks this column, and `merge-logs` cannot add new submission records to it. `force-rebuild` builds a new database from the logs.
 
-### `job_file_sets` and `job_files`: input fingerprints
+### `job_file_sets` and `job_files`: input and output fingerprints
 
-One `job_file_sets` row per job that recorded its inputs (see [`input_fingerprint`](../configuration/project-config.md#input-fingerprint)), linked to its `job_status` row by `job_status_id`, and one `job_files` row per file with its size, modification time, change time, inode and, in hash mode, SHA-256. A database created before input fingerprints gains both tables the next time `merge-logs` runs. Schema documented in [Logging System & Resume](../internals/logging-resume.md#sqlite-tables).
+One `job_file_sets` row per job and role (`input` or `output`) that the job recorded (see [`input_fingerprint`](../configuration/project-config.md#input-fingerprint) and [Output fingerprints](../configuration/output-checks.md#output-fingerprints)), linked to its `job_status` row by `job_status_id`, and one `job_files` row per file with its size, modification time, change time, inode and, in hash mode, SHA-256. A database created before input fingerprints gains both tables the next time `merge-logs` runs. Schema documented in [Logging System & Resume](../internals/logging-resume.md#sqlite-tables).
 
 ### Example Queries
 
