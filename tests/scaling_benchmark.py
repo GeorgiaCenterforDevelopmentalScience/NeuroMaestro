@@ -170,14 +170,19 @@ def build_output_tree(checks_config, tree_dir, subjects, prefix="sub-", session=
     return written
 
 
-def phase_verify(checks_config, tree_dir, subjects, tasks, repeats):
-    checker = OutputChecker(
+def _checker(checks_config, tree_dir):
+    return OutputChecker(
         config_path=str(checks_config), work_dir=str(tree_dir),
         prefix="sub-", session="01",
     )
-    configured = [t for t in tasks if checker.has_task(t)]
+
+
+def phase_verify(checks_config, tree_dir, subjects, tasks, repeats):
+    configured = [t for t in tasks if _checker(checks_config, tree_dir).has_task(t)]
 
     def run():
+        # A new checker per repeat, as each check-outputs run starts without cached listings
+        checker = _checker(checks_config, tree_dir)
         for task in configured:
             for subject in subjects:
                 checker.check_subject(task, subject)

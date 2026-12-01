@@ -268,6 +268,95 @@ class TestCheckBoundaries:
         assert pd.read_csv(second)["task"].tolist() == ["u"]
 
 
+class TestCachedGlob:
+
+    PATTERNS = [
+        "shared/sub-001*.html",
+        "shared/sub-001*",
+        "shared/SUB-001*.html",
+        "shared/sub-00[12]*.html",
+        "shared/*.html",
+        "shared/.*",
+        "derivatives/qsirecon-*/sub-001*.html",
+        "derivatives/qsirecon-*/index.html",
+        "derivatives/*/",
+        "shared/sub-001/func/*bold.nii.gz",
+        "shared/sub-00?/func/*bold.nii.gz",
+        "shared/sub-001/func/sub-001_bold.nii.gz",
+        "shared/missing/*.html",
+        "nowhere*/x",
+        "shared/**/*.nii.gz",
+    ]
+
+    @staticmethod
+    def _tree(root):
+        files = [
+            "shared/sub-001.html", "shared/sub-001_ses-01.html", "shared/sub-002.html",
+            "shared/sub-010.html", "shared/.sub-001.html", "shared/sub-003", "shared/Sub-001_x.HTML",
+            "shared/sub-001/func/sub-001_bold.nii.gz", "shared/sub-002/func/sub-002_bold.nii.gz",
+            "derivatives/qsirecon-a/sub-001.html", "derivatives/qsirecon-a/index.html",
+            "derivatives/qsirecon-b/sub-001_x.html", "derivatives/readme.txt",
+        ]
+        for f in files:
+            p = root.joinpath(*f.split("/"))
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text("x")
+
+    @pytest.mark.parametrize("pattern", PATTERNS)
+    def test_matches_what_glob_finds(self, tmp_path, pattern):
+        import glob
+        import os
+        from neuromaestro.pipeline.utils.output_checker import _CachedGlob
+        self._tree(tmp_path)
+        full = os.path.join(str(tmp_path), *pattern.split("/"))
+        assert sorted(_CachedGlob()(full)) == sorted(glob.glob(full, recursive=True))
+
+    def test_a_shared_directory_is_listed_once_per_run(self, tmp_path, monkeypatch):
+        import os
+        shared = tmp_path / "shared"
+        shared.mkdir()
+        subjects = [f"{i:03d}" for i in range(40)]
+        for s in subjects:
+            (shared / f"sub-{s}.html").write_text("x")
+        checker = make_checker(tmp_path, {"t": {
+            "output_path": str(shared),
+            "required_files": ["sub-{subject}*.html", "sub-{subject}.html"],
+        }})
+        listed = []
+        real_listdir = os.listdir
+        monkeypatch.setattr(os, "listdir", lambda d=".": listed.append(d) or real_listdir(d))
+        df = checker.check_all(["t"], subjects)
+        assert (df["status"] == "PASS").all()
+        assert listed == [str(shared)]
+
+    def test_a_subject_is_matched_against_its_own_names_only(self, tmp_path, monkeypatch):
+        import fnmatch
+        shared = tmp_path / "shared"
+        shared.mkdir()
+        subjects = [f"{i:03d}" for i in range(40)]
+        for s in subjects:
+            (shared / f"sub-{s}.html").write_text("x")
+            (shared / f"sub-{s}").mkdir()
+        checker = make_checker(tmp_path, {"t": {"output_path": str(shared), "required_files": ["sub-{subject}*.html"]}})
+        scanned = []
+        real_filter = fnmatch.filter
+        monkeypatch.setattr(fnmatch, "filter", lambda names, pat: scanned.append(len(names)) or real_filter(names, pat))
+        df = checker.check_all(["t"], subjects)
+        assert (df["status"] == "PASS").all()
+        assert scanned == [2] * len(subjects)
+
+    def test_a_new_run_sees_files_written_since_the_last(self, tmp_path):
+        from neuromaestro.pipeline.utils.output_checker import run_output_checks
+        out = tmp_path / "out"
+        out.mkdir()
+        cfg = write_checks_yaml(tmp_path, {"t": {"output_path": str(out), "required_files": ["sub-{subject}*.html"]}})
+        first, _, _ = run_output_checks(cfg, str(tmp_path), ["01"], ["001"])
+        (out / "sub-001.html").write_text("x")
+        second, _, _ = run_output_checks(cfg, str(tmp_path), ["01"], ["001"])
+        assert first["status"].iloc[0].startswith("FAIL")
+        assert second["status"].iloc[0] == "PASS"
+
+
 # ---------------------------------------------------------------------------
 # 2b. group-scope tasks
 #

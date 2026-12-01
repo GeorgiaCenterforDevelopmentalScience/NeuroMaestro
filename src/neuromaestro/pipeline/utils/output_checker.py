@@ -7,8 +7,11 @@ for each subject. Supports two check types:
   - count_check:    file count within expected ± tolerance
 """
 
+import bisect
+import fnmatch
 import glob
 import os
+import re
 import warnings
 from datetime import datetime
 from pathlib import Path
@@ -17,8 +20,64 @@ from typing import List, Optional, Tuple
 import pandas as pd
 import yaml
 
-def _safe_glob(pattern: str) -> List[str]:
-    return glob.glob(pattern, recursive=True)
+_MAGIC = re.compile(r"[*?[]")
+
+
+class _CachedGlob:
+    """glob.glob that lists each directory once and looks names up by prefix, so checks stay linear in cohort size."""
+
+    def __init__(self):
+        self._listings = {}
+
+    def __call__(self, pattern: str) -> List[str]:
+        if "**" in pattern:
+            return glob.glob(pattern, recursive=True)
+        return self._glob(pattern)
+
+    def _listdir(self, directory: str) -> Tuple[List[str], List[str]]:
+        if directory not in self._listings:
+            try:
+                names = os.listdir(directory or os.curdir)
+            except OSError:
+                names = []
+            # Sorted by the case rule fnmatch applies, so a literal prefix can be found by bisection
+            entries = sorted((os.path.normcase(n), n) for n in names)
+            self._listings[directory] = ([k for k, _ in entries], [n for _, n in entries])
+        return self._listings[directory]
+
+    def _names_with_prefix(self, directory: str, basename: str) -> List[str]:
+        keys, names = self._listdir(directory)
+        prefix = os.path.normcase(_MAGIC.split(basename, 1)[0])
+        start = stop = bisect.bisect_left(keys, prefix)
+        while stop < len(keys) and keys[stop].startswith(prefix):
+            stop += 1
+        return names[start:stop]
+
+    # Same recursion as glob._iglob, with the listing taken from the cache.
+    def _glob(self, pattern: str) -> List[str]:
+        dirname, basename = os.path.split(pattern)
+        if not _MAGIC.search(pattern):
+            if basename:
+                return [pattern] if os.path.lexists(pattern) else []
+            return [pattern] if os.path.isdir(dirname) else []
+        if dirname != pattern and _MAGIC.search(dirname):
+            dirs = self._glob(dirname)
+        else:
+            dirs = [dirname]
+        matches = []
+        for d in dirs:
+            if _MAGIC.search(basename):
+                names = self._names_with_prefix(d, basename)
+                if not basename.startswith("."):
+                    names = [n for n in names if not n.startswith(".")]
+                matches.extend(os.path.join(d, n) for n in fnmatch.filter(names, basename))
+            elif basename:
+                if os.path.lexists(os.path.join(d, basename)):
+                    matches.append(os.path.join(d, basename))
+            elif os.path.isdir(d):
+                matches.append(os.path.join(d, basename))
+        return matches
+
 
 def _expand_path(template: str, work_dir: str, subject: str,
                  session: str, prefix: str) -> str:
@@ -38,7 +97,7 @@ def _normalise_required_file(entry) -> dict:
 # Check functions  (return list[dict] rows, one row per check item)
 
 def _required_files_check(task, base_path, files_config,
-                           subject, session, prefix="sub-") -> List[dict]:
+                           subject, session, prefix, glob_fn) -> List[dict]:
     rows = []
     for entry in files_config:
         spec = _normalise_required_file(entry)
@@ -51,7 +110,7 @@ def _required_files_check(task, base_path, files_config,
             session=session,
         )
         full_pattern = os.path.join(base_path, expanded_pattern)
-        matches = _safe_glob(full_pattern)
+        matches = glob_fn(full_pattern)
 
         if not matches:
             status = f"FAIL: file not found ({pattern})"
@@ -79,7 +138,7 @@ def _required_files_check(task, base_path, files_config,
     return rows
 
 def _count_check(task: str, base_path: str, count_config: dict,
-                 subject: str, session: str, prefix: str = "sub-") -> List[dict]:
+                 subject: str, session: str, prefix: str, glob_fn) -> List[dict]:
     rows = []
     for data_type, spec in count_config.items():
         pattern = spec.get("pattern", "")
@@ -92,8 +151,8 @@ def _count_check(task: str, base_path: str, count_config: dict,
             session=session,
         )
         full_pattern = os.path.join(base_path, expanded_pattern)
-        matches = _safe_glob(full_pattern)
-        
+        matches = glob_fn(full_pattern)
+
         actual = len(matches)
         diff = actual - expected
 
@@ -135,6 +194,8 @@ class OutputChecker:
         self.prefix = prefix
         self.session = session
         self._config = self._load_config(config_path)
+        # One cache per checker: listings are taken once per run and never reused across runs.
+        self._glob = _CachedGlob()
 
 
     def configured_tasks(self) -> List[str]:
@@ -175,14 +236,14 @@ class OutputChecker:
             rows.extend(_required_files_check(
                 task_name, base_path,
                 task_cfg["required_files"],
-                subject, self.session,self.prefix
+                subject, self.session, self.prefix, self._glob,
             ))
 
         if "count_check" in task_cfg:
             rows.extend(_count_check(
                 task_name, base_path,
                 task_cfg["count_check"],
-                subject, self.session, self.prefix,
+                subject, self.session, self.prefix, self._glob,
             ))
 
         return rows
