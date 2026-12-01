@@ -152,7 +152,7 @@ This is a known limitation of the current implementation: the substitution is sc
 
 ### `wrapper_sections` dict
 
-`create_wrapper_script()` returns a `(wrapper_path, sections)` tuple. The `sections` dict captures each logical block of the wrapper as a separate string (`full_content`, `slurm_cmd`, `basic_paths`, `global_python`, `env_modules`, `global_env_vars`, `task_params`, `execute_cmd`). This dict is immediately passed to `log_wrapper_script()` to be written to JSONL and later merged into the `wrapper_scripts` SQLite table, so the exact submission can always be reconstructed from the database without re-reading the file on disk.
+`create_wrapper_script()` returns a `(wrapper_path, sections)` tuple. The `sections` dict captures each logical block of the wrapper as a separate string (`full_content`, `slurm_cmd`, `basic_paths`, `global_python`, `env_modules`, `global_env_vars`, `task_params`, `execute_cmd`), plus `task_script`, the task script as it was at submission. This dict is immediately passed to `log_wrapper_script()` to be written to JSONL and later merged into the `wrapper_scripts` SQLite table, so the exact submission can always be reconstructed from the database without re-reading the file on disk.
 
 ---
 

@@ -96,7 +96,8 @@ def ensure_table_exists(conn, table_name: str):
                 env_modules TEXT,
                 global_env_vars TEXT,
                 task_params TEXT,
-                execute_cmd TEXT
+                execute_cmd TEXT,
+                task_script TEXT
             )
         ''')
     elif table_name == "job_file_sets":

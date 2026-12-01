@@ -8,6 +8,7 @@
 - `merge-logs` keeps these fingerprints in the job database.
 - New `check-changes` command lists input files that changed after the job that read them.
 - Setting `stage_dir` in the project config copies each container image to the compute node before a job runs, which avoids mount timeouts when many jobs start at once.
+- The job database keeps a copy of each task script as it was submitted, so options written in the script are recorded too.
 
 ### Changed
 - Python 3.11 or newer is required, since Python 3.10 is no longer maintained.

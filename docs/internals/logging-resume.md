@@ -132,7 +132,8 @@ CREATE TABLE wrapper_scripts (
     env_modules     TEXT,
     global_env_vars TEXT,
     task_params     TEXT,
-    execute_cmd     TEXT
+    execute_cmd     TEXT,
+    task_script     TEXT
 );
 
 -- One row per job that recorded an input fingerprint

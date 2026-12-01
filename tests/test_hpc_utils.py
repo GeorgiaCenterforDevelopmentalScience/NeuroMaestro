@@ -1006,6 +1006,13 @@ class TestSubmissionSideEffects:
         assert record["slurm_cmd"] == f"sbatch {' '.join(args)} {wrapper}"
         assert record["full_content"] == Path(wrapper).read_text()
 
+    def test_submitted_wrapper_records_the_task_script(self, tmp_path, scripts_dir):
+        script = "#!/bin/bash\nfmriprep --nthreads 16 --cifti-output 91k\n"
+        (scripts_dir / "afni_cards_preprocessing.sh").write_text(script)
+        self._submit(tmp_path, scripts_dir, array=True)
+        (record,) = self._wrapper_records(tmp_path)
+        assert record["task_script"] == script
+
     def test_failed_submission_records_no_wrapper(self, tmp_path, scripts_dir):
         job_id, _ = self._submit(tmp_path, scripts_dir, array=True, job_id=None)
         assert job_id is None

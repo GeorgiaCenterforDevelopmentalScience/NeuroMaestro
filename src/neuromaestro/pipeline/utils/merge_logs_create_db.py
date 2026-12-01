@@ -276,8 +276,8 @@ def _merge_wrappers(task_dir, conn, archive=True):
                 INSERT INTO wrapper_scripts
                     (execution_id, task_name, job_id, submission_time, wrapper_path, full_content,
                      slurm_cmd, basic_paths, global_python, env_modules,
-                     global_env_vars, task_params, execute_cmd)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     global_env_vars, task_params, execute_cmd, task_script)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     r.get("execution_id"), r.get("task_name"), r.get("job_id"),
@@ -285,7 +285,7 @@ def _merge_wrappers(task_dir, conn, archive=True):
                     r.get("slurm_cmd"), r.get("basic_paths"),
                     r.get("global_python"), r.get("env_modules"),
                     r.get("global_env_vars"), r.get("task_params"),
-                    r.get("execute_cmd"),
+                    r.get("execute_cmd"), r.get("task_script"),
                 ),
             )
             conn.commit()

@@ -823,6 +823,7 @@ def create_wrapper_script(
             f'source "$SCRIPT_DIR/utils/wrapper_functions.sh"',
             f'execute_wrapper "{script_path.resolve()}"',
         ]),
+        "task_script": script_path.read_text(encoding="utf-8", errors="replace"),
     }
     return wrapper_path, sections
 

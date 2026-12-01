@@ -1012,6 +1012,7 @@ class TestProducersToRows:
         "full_content": "#!/bin/bash\n", "slurm_cmd": "sbatch x", "basic_paths": "export A='1'",
         "global_python": "ml Python", "env_modules": "ml AFNI", "global_env_vars": "export B='2'",
         "task_params": "export C='3'", "execute_cmd": "execute_wrapper x",
+        "task_script": "#!/bin/bash\nfmriprep --nthreads 16\n",
     }
 
     @pytest.fixture

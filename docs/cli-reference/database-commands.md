@@ -319,7 +319,7 @@ One row per subject per task per run, written when the analysis script finishes.
 
 ### `wrapper_scripts` — sbatch submission records
 
-One row per `sbatch` call. Stores the full wrapper script content split into sections so the exact submission environment can always be reconstructed. Also carries `execution_id` to link back to the pipeline run. Schema documented in [Logging System & Resume](../internals/logging-resume.md#sqlite-tables).
+One row per `sbatch` call. Stores the full wrapper script content split into sections so the exact submission environment can always be reconstructed. Also carries `execution_id` to link back to the pipeline run. Schema documented in [Logging System & Resume](../internals/logging-resume.md#sqlite-tables). `task_script` keeps the task script as it was when the job was submitted, so options written directly in the script are recorded too. A database created by version 1.0 lacks this column, and `merge-logs` cannot add new submission records to it. `force-rebuild` builds a new database from the logs.
 
 ### `job_file_sets` and `job_files`: input fingerprints
 
