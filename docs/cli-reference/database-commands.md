@@ -142,7 +142,7 @@ Use this when:
 
 ## `neuromaestro check-changes`
 
-Lists input and output files that changed after the latest successful job that recorded them. Every job records a fingerprint of its inputs when it starts (see [Input fingerprints](../configuration/project-config.md#input-fingerprint)), and every successful job a fingerprint of its outputs when it ends (see [Output fingerprints](../configuration/output-checks.md#output-fingerprints)). `merge-logs` stores both in the database. This command compares those records with the files on disk now. It hashes nothing, so even a large study is checked quickly.
+Lists input and output files that changed after the latest successful job that recorded them. Every job records a fingerprint of its inputs when it starts (see [Input fingerprints](../configuration/project-config.md#input-fingerprint)), and every successful job a fingerprint of its outputs when it ends (see [Output fingerprints](../configuration/output-checks.md#output-fingerprints)). `merge-logs` stores both in the database. This command compares those records with the files on disk now. It reads a file again only when it is under 1 MB and its change time or inode alone differs, so even a large study is checked quickly.
 
 ```bash
 # Every task, subject and session in the database
@@ -167,8 +167,8 @@ Each changed file is reported with its role, `input` or `output`, and one of:
 
 | Change | Meaning |
 |--------|---------|
-| `modified` | Its size or modification time differs from the record |
-| `metadata` | Only its change time or inode differs. The content may be the same, for example after `chmod`, a copy that kept the timestamps, or a restore from backup |
+| `modified` | Its size or modification time differs from the record, or it is under 1 MB and its content differs |
+| `metadata` | Only its change time or inode differs, and it is 1 MB or larger. The content may be the same, for example after `chmod`, a copy that kept the timestamps, or a restore from backup. A smaller file is compared by content instead and listed only if that differs |
 | `missing` | It was recorded but is gone |
 | `added` | It matches the job's recorded paths now but was not there when the job ran, such as a new run or a new session |
 

@@ -11,6 +11,7 @@
 - The job database keeps a copy of each task script as it was submitted, so options written in the script are recorded too.
 - Successful jobs also record a fingerprint of their output files, found through the output checks.
 - `check-changes` lists changed output files as well.
+- `check-changes` compares small files by content, so a copy or restore that left them unchanged is not listed.
 
 ### Changed
 - Python 3.11 or newer is required, since Python 3.10 is no longer maintained.

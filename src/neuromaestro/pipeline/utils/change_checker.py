@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence
 
-from .job_db import collect_files
+from .job_db import collect_files, file_sha256
 
 _NS = 10 ** 9
 
@@ -87,6 +87,14 @@ def classify(recorded: dict, current: Optional[os.stat_result]) -> Optional[str]
     return None
 
 
+def settle_by_content(path: str, recorded: dict) -> Optional[str]:
+    """A metadata-only change of a file hashed when recorded: none if its content is the same, else modified."""
+    try:
+        return None if file_sha256(path) == recorded["sha256"] else "modified"
+    except OSError:
+        return "metadata"
+
+
 def _stat(path: str, cache: dict) -> Optional[os.stat_result]:
     if path not in cache:
         try:
@@ -122,6 +130,8 @@ def compare_file_set(root: str, patterns: List[str], recorded_files: List[dict],
         recorded_paths.add(path)
         current = _stat(path, stat_cache)
         kind = classify(recorded, current)
+        if kind == "metadata" and recorded.get("sha256"):
+            kind = settle_by_content(path, recorded)
         if kind:
             changes.append(_change_row(kind, path, recorded, current))
     key = (root, tuple(patterns))
@@ -153,7 +163,7 @@ def check_changes(db_path: str, tasks=None, subjects=None, sessions=None) -> Cha
                 file_set = conn.execute("SELECT root, patterns FROM job_file_sets WHERE id = ?",
                                         (set_id,)).fetchone()
                 recorded = [dict(r) for r in conn.execute(
-                    "SELECT path, size, mtime_ns, ctime_ns, inode FROM job_files WHERE set_id = ?",
+                    "SELECT path, size, mtime_ns, ctime_ns, inode, sha256 FROM job_files WHERE set_id = ?",
                     (set_id,))]
                 changes = compare_file_set(file_set["root"], json.loads(file_set["patterns"] or "[]"),
                                            recorded, stat_cache, glob_cache)
@@ -195,6 +205,7 @@ def summary_lines(report: ChangeReport, max_jobs: int = 20) -> List[str]:
     if len(per_job) > max_jobs:
         lines.append(f"  ... and {len(per_job) - max_jobs} more, see the CSV")
     if any(row["change"] == "metadata" for row in report.rows):
-        lines.append("'metadata' means only the change time or inode differs, so the content may be "
-                     "the same (chmod, a copy that kept timestamps, a restore from backup).")
+        lines.append("'metadata' means only the change time or inode of a file of 1 MB or more differs, so its "
+                     "content may be the same (chmod, a copy that kept timestamps, a restore from backup). "
+                     "Smaller files are compared by content.")
     return lines

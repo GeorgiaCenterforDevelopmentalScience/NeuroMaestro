@@ -619,8 +619,9 @@ def check_changes_cmd(
 
     Compares the size, modification time, change time and inode each job recorded,
     its inputs at the start and its outputs at the end, with the files on disk now,
-    and looks for files added since. Nothing is hashed, so even a large study is
-    checked quickly.
+    and looks for files added since. Only a file under 1 MB whose change time or
+    inode alone differs is read again, to compare its content, so even a large
+    study is checked quickly.
 
     Example:
       neuromaestro check-changes --db-path /data/work/database/pipeline_jobs.db

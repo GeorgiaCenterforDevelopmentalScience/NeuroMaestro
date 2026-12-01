@@ -18,6 +18,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from neuromaestro.pipeline.utils import change_checker
 from neuromaestro.pipeline.utils.change_checker import (
     CSV_FIELDS,
     ChangeReport,
@@ -135,16 +136,44 @@ class TestCheckInputChanges:
         assert _changes(study)[1] == {("001", "added", "task-rest_bold.json"),
                                       ("002", "added", "task-rest_bold.json")}
 
-    def test_replaced_file_with_the_old_timestamps_is_metadata(self, study):
+    @staticmethod
+    def _replace_keeping_timestamps(path, content):
         # what rsync -a does: a new file renamed over the old one, its timestamps copied
+        st = path.stat()
+        replacement = path.with_name("replacement.tmp")
+        replacement.write_bytes(content)
+        os.utime(replacement, ns=(st.st_atime_ns, st.st_mtime_ns))
+        os.replace(replacement, path)
+
+    def test_small_file_replaced_with_other_content_is_modified(self, study):
         _run(study)
         _merge(study)
-        st = study.t1.stat()
-        replacement = study.t1.with_name("replacement.tmp")
-        replacement.write_bytes(b"t1-XYZ")
-        os.utime(replacement, ns=(st.st_atime_ns, st.st_mtime_ns))
-        os.replace(replacement, study.t1)
+        self._replace_keeping_timestamps(study.t1, b"t1-XYZ")
+        assert _changes(study)[1] == {("001", "modified", "sub-001_T1w.nii.gz")}
+
+    def test_small_file_replaced_with_the_same_content_is_unchanged(self, study):
+        _run(study)
+        _merge(study)
+        self._replace_keeping_timestamps(study.t1, study.t1.read_bytes())
+        assert _changes(study)[1] == set()
+
+    def test_small_file_that_cannot_be_read_again_stays_metadata(self, study, monkeypatch):
+        _run(study)
+        _merge(study)
+        self._replace_keeping_timestamps(study.t1, b"t1-XYZ")
+
+        def denied(path):
+            raise PermissionError(13, "Permission denied", path)
+        monkeypatch.setattr(change_checker, "file_sha256", denied)
         assert _changes(study)[1] == {("001", "metadata", "sub-001_T1w.nii.gz")}
+
+    def test_large_file_replaced_keeping_timestamps_is_metadata(self, study):
+        big = study.t1.with_name("sub-001_dwi.nii.gz")
+        big.write_bytes(b"x" * 1_000_000)
+        _run(study)
+        _merge(study)
+        self._replace_keeping_timestamps(big, b"y" * 1_000_000)
+        assert _changes(study)[1] == {("001", "metadata", "sub-001_dwi.nii.gz")}
 
     def test_only_the_latest_successful_run_counts(self, study):
         _run(study, job_id="first")
@@ -255,7 +284,7 @@ class TestSummary:
     def test_metadata_changes_are_explained(self):
         rows = [{"task": "t", "subject": "001", "session": "01", "role": "input", "change": "metadata"}]
         lines = summary_lines(ChangeReport(has_records=True, checked=1, rows=rows))
-        assert lines[-1].startswith("'metadata' means only the change time or inode differs")
+        assert lines[-1].startswith("'metadata' means only the change time or inode of a file of 1 MB or more")
 
 
 class TestCheckChangesCommand:
