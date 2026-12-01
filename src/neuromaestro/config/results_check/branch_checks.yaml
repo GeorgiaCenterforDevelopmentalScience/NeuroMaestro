@@ -87,6 +87,7 @@ mriqc_preprocess:
       min_size_kb: 30
 
 mriqc_post:
+  scope: group
   output_path: "{work_dir}/quality_control/mriqc"
   required_files:
     - pattern: "group_*.html"

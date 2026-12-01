@@ -17,6 +17,7 @@
 
 ### Fixed
 - The ICA tasks of the template pipeline now find the anatomy and their preprocessing results. Their preprocessing output moves to `AFNI_derivatives`, next to the other AFNI tasks.
+- `check-outputs` checks the MRIQC group report once per run in every bundled setup, not once per subject.
 
 ---
 ## [1.0.0] – 2026-10-24

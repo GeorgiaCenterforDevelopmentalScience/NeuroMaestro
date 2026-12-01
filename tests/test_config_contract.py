@@ -190,3 +190,16 @@ class TestMockProjectConfigTracksTheTemplates:
 
     def test_mock_task_overrides_name_real_tasks(self, real_config):
         assert set(MOCK_PROJECT_CONFIG["tasks"]) <= set(_tasks(real_config))
+
+
+# ---------------------------------------------------------------------------
+# Bundled results_check files vs config.yaml
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("checks_file", sorted((_PKG / "config" / "results_check").glob("*_checks.yaml")),
+                         ids=lambda p: p.name)
+def test_a_check_is_group_scoped_exactly_when_its_task_is_not_an_array(real_config, checks_file):
+    tasks = _tasks(real_config)
+    checks = yaml.safe_load(checks_file.read_text(encoding="utf-8")) or {}
+    for name, entry in checks.items():
+        assert ((entry or {}).get("scope") == "group") == (not tasks[name].get("array", False)), name
