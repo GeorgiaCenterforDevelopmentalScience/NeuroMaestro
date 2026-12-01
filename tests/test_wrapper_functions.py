@@ -266,6 +266,40 @@ class TestFingerprintArguments:
         assert "--fingerprint-paths" not in args
 
 
+class TestOutputFingerprintArguments:
+
+    SCOPE = '{"root": "/out", "patterns": ["sub-{subject}", "sub-{subject}[._]*"]}'
+
+    def _end_args(self, tmp_path, exit_code=0, **env):
+        script = tmp_path / "task.sh"
+        script.write_text(f"exit {exit_code}\n")
+        args_file = tmp_path / "end_args.txt"
+        # one argument per line, for the log_end call only
+        stub = ('python3() { [ "$2" = log_end ] && printf "%s\\n" "$@" > "'
+                + args_file.as_posix() + '"; return 0; }\n')
+        run_bash(stub + f'LOG_PATH="{(tmp_path / "job.log").as_posix()}"\n'
+                 + f'execute_script_with_logging "{script.as_posix()}" 001 rest', env=env)
+        return args_file.read_text().splitlines()
+
+    def test_scope_and_the_subject_reach_log_end(self, tmp_path):
+        args = self._end_args(tmp_path, SLURM_ARRAY_TASK_ID="1", SUBJECTS="001 002",
+                              OUTPUT_FINGERPRINT_SCOPE=self.SCOPE)
+        assert args[args.index("--output-scope") + 1] == self.SCOPE
+        assert args[args.index("--subjects") + 1] == "001"
+
+    def test_group_job_passes_every_subject(self, tmp_path):
+        args = self._end_args(tmp_path, SUBJECTS="001 002 003", OUTPUT_FINGERPRINT_SCOPE=self.SCOPE)
+        assert args[args.index("--subjects") + 1] == "001 002 003"
+
+    def test_failed_job_passes_no_scope(self, tmp_path):
+        args = self._end_args(tmp_path, exit_code=3, OUTPUT_FINGERPRINT_SCOPE=self.SCOPE)
+        assert "FAILED" in args
+        assert "--output-scope" not in args
+
+    def test_wrapper_from_before_output_fingerprints_passes_no_scope(self, tmp_path):
+        assert "--output-scope" not in self._end_args(tmp_path)
+
+
 class TestEnvFile:
 
     def test_env_file_is_removed_after_sourcing(self, tmp_path):

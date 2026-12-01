@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence
 
-from .job_db import collect_input_files
+from .job_db import collect_files
 
 _NS = 10 ** 9
 
@@ -122,7 +122,7 @@ def compare_file_set(root: str, patterns: List[str], recorded_files: List[dict],
             changes.append(_change_row(kind, path, recorded, current))
     key = (root, tuple(patterns))
     if key not in glob_cache:
-        glob_cache[key] = collect_input_files(root, patterns)[0]
+        glob_cache[key] = collect_files(root, patterns)[0]
     for path in glob_cache[key]:
         if path not in recorded_paths:
             changes.append(_change_row("added", path, None, _stat(path, stat_cache)))

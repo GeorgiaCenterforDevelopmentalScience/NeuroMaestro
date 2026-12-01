@@ -10,6 +10,7 @@ Tests for pipeline/utils/job_db.py:
   - log_command_output: truncates stdout/stderr to last 50 lines
   - query_pipeline_executions / query_jobs: filter logic on a pre-populated SQLite
   - input fingerprints: pattern expansion, the `inputs` event after the start record
+  - output fingerprints: the `outputs` event of a successful job, before the end record
 """
 
 import hashlib
@@ -18,6 +19,8 @@ import json
 import os
 import sqlite3
 import sys
+from datetime import datetime
+import time
 import pytest
 import typer
 from pathlib import Path
@@ -31,7 +34,7 @@ from neuromaestro.pipeline.utils.job_db import (
     log_command_output,
     query_pipeline_executions,
     query_jobs,
-    expand_input_patterns,
+    expand_patterns,
 )
 
 
@@ -671,23 +674,23 @@ class TestInputPatterns:
 
     def test_placeholders_and_job_variables_are_filled(self, monkeypatch):
         monkeypatch.setenv("STIMULUS_DIR", "/stim")
-        assert expand_input_patterns(["$STIMULUS_DIR/{prefix}{subject}/ses-{session}"],
+        assert expand_patterns(["$STIMULUS_DIR/{prefix}{subject}/ses-{session}"],
                                      ["001"], "sub-", "01") == ["/stim/sub-001/ses-01"]
 
     def test_braced_variable_is_not_taken_for_a_placeholder(self, monkeypatch):
         monkeypatch.setenv("STIMULUS_DIR", "/stim")
-        assert expand_input_patterns(["${STIMULUS_DIR}/{subject}"], ["001"]) == ["/stim/001"]
+        assert expand_patterns(["${STIMULUS_DIR}/{subject}"], ["001"]) == ["/stim/001"]
 
     def test_group_job_gets_one_pattern_per_subject(self):
-        assert expand_input_patterns(["{prefix}{subject}", "*.json"], ["001", "002"], "sub-") == [
+        assert expand_patterns(["{prefix}{subject}", "*.json"], ["001", "002"], "sub-") == [
             "sub-001", "sub-002", "*.json"]
 
     def test_unset_variable_is_left_as_written(self, monkeypatch):
         monkeypatch.delenv("NM_TEST_UNSET", raising=False)
-        assert expand_input_patterns(["$NM_TEST_UNSET/x"], ["001"]) == ["$NM_TEST_UNSET/x"]
+        assert expand_patterns(["$NM_TEST_UNSET/x"], ["001"]) == ["$NM_TEST_UNSET/x"]
 
     def test_repeated_patterns_are_kept_once(self):
-        assert expand_input_patterns(["{prefix}{subject}", "sub-001"], ["001"], "sub-") == ["sub-001"]
+        assert expand_patterns(["{prefix}{subject}", "sub-001"], ["001"], "sub-") == ["sub-001"]
 
 
 @pytest.fixture
@@ -855,3 +858,136 @@ class TestInputFingerprint:
         _start, inputs = _job_events(db_path)
         assert inputs["mode"] == "hash"
         assert {"sub-002/anat/sub-002_T1w.nii.gz", str(stim / "onsets.1D")} <= self._paths(inputs)
+
+
+# ---------------------------------------------------------------------------
+# Output fingerprints
+# ---------------------------------------------------------------------------
+
+@pytest.fixture
+def results(tmp_path):
+    root = tmp_path / "out" / "fmriprep"
+    files = {
+        "sub-001/func/sub-001_bold.nii.gz": b"bold-001",
+        "sub-001.html": b"<html>",
+        "sub-0010.html": b"another subject",
+        "sub-002/anat/sub-002_T1w.nii.gz": b"t1-002",
+        "dataset_description.json": b"{}",
+        "logs/CITATION.md": b"cite",
+    }
+    # dated after the job's start, as if the job had written them
+    later = time.time() + 600
+    for rel, content in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_bytes(content)
+        os.utime(root / rel, (later, later))
+    return root
+
+
+def _subject_scope(root):
+    return {"root": str(root), "patterns": ["sub-{subject}", "sub-{subject}[._]*"]}
+
+
+class TestOutputFingerprint:
+
+    @staticmethod
+    def _run(tmp_path, scope, status="SUCCESS", **kwargs):
+        db_path = str(tmp_path / "db" / "pipeline_jobs.db")
+        log_job_start("001", "rest", session="01", job_id="7_1", db_path=db_path)
+        log_job_end("001", "rest", status, session="01", job_id="7_1", db_path=db_path,
+                    output_scope=None if scope is None else json.dumps(scope), **kwargs)
+        return _job_events(db_path)
+
+    @staticmethod
+    def _paths(event):
+        return {f["path"] for f in event["files"]}
+
+    def test_outputs_come_before_the_end_record(self, tmp_path, results):
+        events = self._run(tmp_path, _subject_scope(results))
+        assert [e["event"] for e in events] == ["start", "outputs", "end"]
+
+    def test_subject_scope_takes_the_subjects_entries_only(self, tmp_path, results):
+        _start, outputs, _end = self._run(tmp_path, _subject_scope(results))
+        assert self._paths(outputs) == {"sub-001/func/sub-001_bold.nii.gz", "sub-001.html"}
+        assert outputs["root"] == str(results)
+        assert outputs["patterns"] == ["sub-001", "sub-001[._]*"]
+
+    def test_group_scope_leaves_the_subjects_entries_out(self, tmp_path, results):
+        _start, outputs, _end = self._run(tmp_path, {"root": str(results), "patterns": ["*", "!sub-*"]},
+                                          subjects="001 002")
+        assert self._paths(outputs) == {"dataset_description.json", "logs/CITATION.md"}
+
+    def test_files_older_than_the_job_are_counted_apart(self, tmp_path, results, capsys):
+        os.utime(results / "sub-001.html", (946684800, 946684800))
+        _start, outputs, _end = self._run(tmp_path, _subject_scope(results))
+        assert (outputs["n_files"], outputs["n_written"]) == (2, 1)
+        assert "1 written by this job" in capsys.readouterr().out
+
+    def test_file_from_the_second_the_job_started_counts_as_written(self, tmp_path, results):
+        db_path = str(tmp_path / "db" / "pipeline_jobs.db")
+        log_job_start("001", "rest", session="01", job_id="7_1", db_path=db_path)
+        started = int(datetime.fromisoformat(_job_events(db_path)[0]["timestamp"]).timestamp())
+        for name in ("sub-001.html", "sub-001/func/sub-001_bold.nii.gz"):
+            os.utime(results / name, (started, started))
+        log_job_end("001", "rest", "SUCCESS", session="01", job_id="7_1", db_path=db_path,
+                    output_scope=json.dumps(_subject_scope(results)))
+        assert _job_events(db_path)[1]["n_written"] == 2
+
+    def test_summary_line_goes_to_the_job_log(self, tmp_path, results, capsys):
+        self._run(tmp_path, _subject_scope(results))
+        out = capsys.readouterr().out
+        assert "Output fingerprint (stat): 2 files" in out
+        assert "2 written by this job" in out
+
+    def test_failed_job_records_no_outputs(self, tmp_path, results):
+        events = self._run(tmp_path, _subject_scope(results), status="FAILED")
+        assert [e["event"] for e in events] == ["start", "end"]
+
+    def test_wrapper_without_a_scope_records_nothing(self, tmp_path, capsys):
+        events = self._run(tmp_path, None)
+        assert [e["event"] for e in events] == ["start", "end"]
+        assert "Output fingerprint" not in capsys.readouterr().out
+
+    def test_task_without_a_check_entry_says_why(self, tmp_path, capsys):
+        events = self._run(tmp_path, {"skip": "no output check entry for this task"})
+        assert [e["event"] for e in events] == ["start", "end"]
+        assert "Output fingerprint: not recorded, no output check entry for this task" in capsys.readouterr().out
+
+    def test_empty_scope_is_warned(self, tmp_path, capsys):
+        (tmp_path / "empty").mkdir()
+        _start, outputs, _end = self._run(tmp_path, _subject_scope(tmp_path / "empty"))
+        assert outputs["n_files"] == 0
+        assert "WARNING: no output files found" in capsys.readouterr().err
+
+    def test_failure_is_recorded_and_the_end_record_written(self, tmp_path, results, monkeypatch, capsys):
+        job_db = importlib.import_module("neuromaestro.pipeline.utils.job_db")
+
+        def broken(*args, **kwargs):
+            raise RuntimeError("disk on fire")
+
+        monkeypatch.setattr(job_db, "fingerprint_outputs", broken)
+        _start, outputs, end = self._run(tmp_path, _subject_scope(results))
+        assert (outputs["error"], outputs["files"]) == ("RuntimeError: disk on fire", [])
+        assert end["status"] == "SUCCESS"
+        assert "WARNING: output fingerprint failed" in capsys.readouterr().err
+
+    @pytest.mark.parametrize("scope", ["{not json", "[1, 2]"])
+    def test_unreadable_scope_keeps_the_end_record(self, tmp_path, capsys, scope):
+        db_path = str(tmp_path / "db" / "pipeline_jobs.db")
+        log_job_start("001", "rest", session="01", job_id="7_1", db_path=db_path)
+        log_job_end("001", "rest", "SUCCESS", session="01", job_id="7_1", db_path=db_path,
+                    output_scope=scope)
+        assert [e["event"] for e in _job_events(db_path)] == ["start", "end"]
+        assert "unreadable scope" in capsys.readouterr().err
+
+    def test_command_line_options_reach_the_fingerprint(self, tmp_path, results):
+        from typer.testing import CliRunner
+        from neuromaestro.pipeline.utils.job_db import app
+        db_path = str(tmp_path / "db" / "pipeline_jobs.db")
+        log_job_start("002", "rest", session="01", job_id="7_2", db_path=db_path)
+        result = CliRunner().invoke(app, [
+            "log_end", "002", "rest", "SUCCESS", "--session", "01", "--job-id", "7_2", "--db-path", db_path,
+            "--subjects", "002", "--output-scope", json.dumps(_subject_scope(results))])
+        assert result.exit_code == 0, result.output
+        _start, outputs, _end = _job_events(db_path)
+        assert self._paths(outputs) == {"sub-002/anat/sub-002_T1w.nii.gz"}

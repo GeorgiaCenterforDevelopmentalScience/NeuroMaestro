@@ -391,6 +391,8 @@ execute_script_with_logging() {
             --duration-seconds "$final_duration" \
             --session "${SESSION:-}" \
             --job-id "$full_job_id" \
+            --subjects "$fingerprint_subjects" \
+            ${OUTPUT_FINGERPRINT_SCOPE:+--output-scope "$OUTPUT_FINGERPRINT_SCOPE"} \
             --db-path "$DB_PATH" 2>&1 | tee -a "$LOG_PATH"
         warn_if_failed "${PIPESTATUS[0]}" "log job end"
     else

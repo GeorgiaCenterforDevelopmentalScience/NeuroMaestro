@@ -252,6 +252,17 @@ mriqc_post:
       min_size_kb: 30
 ```
 
+(output-fingerprints)=
+## Output Fingerprints
+
+When a job succeeds, it records the size, modification time, change time and inode of its output files, so that [`neuromaestro check-changes`](../cli-reference/database-commands.md) can later list outputs that were changed, deleted or added after the job. The files that belong to a job are taken from its task's entry in this file, so there is nothing else to configure:
+
+- When `output_path` names the subject, the whole folder is recorded. Point `output_path` at the folder the task writes for one subject, as the bundled AFNI tasks do (`{work_dir}/AFNI_derivatives/{prefix}{subject}/ses-{session}/cards_output`), and put the deeper part of the path into the patterns.
+- When `output_path` is a folder shared by all subjects, such as `{work_dir}/BIDS_derivatives/fmriprep/`, each pattern is cut after its last part that names the subject or session, and everything named after that part is recorded. `sub-{subject}/func/*bold.nii.gz` and `sub-{subject}*.html` both give the subject's folder `sub-001/` and the files beside it named `sub-001.*` or `sub-001_*`.
+- A group task (`scope: group`) records everything in its `output_path` except the entries named after subjects.
+
+A task without an entry, or whose entry never names the subject, records no outputs, and its job log says so. Otherwise the job log gives the number of files recorded and how many of them the job wrote itself. The others were already there when it started. Only successful jobs record outputs, and a failure while recording is noted in the job log without failing the job. If two tasks that run at the same time point at the same folder, both record it, so give each task its own folder where its scripts allow.
+
 ## How a Subject's Status Is Determined
 
 A subject is **COMPLETE** for a task if and only if **every check item** in that task's config returns PASS. A single failure in any check marks the subject as pending.

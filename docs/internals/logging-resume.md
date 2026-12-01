@@ -53,12 +53,15 @@ Every significant event is written as a JSON line (JSONL) with `fsync()` to surv
 | `wrapper_script` | Python (submit host) | Immediately after `sbatch` | task_name, job_id, full wrapper content split by section |
 | `start` | Bash → Python CLI (compute node) | Subject begins executing | subject, task, job_id, node |
 | `inputs` | Bash → Python CLI (compute node) | Right after `start`, unless `input_fingerprint` is `off` | mode, root, patterns, unmatched, n_files, total_bytes, elapsed_s, and per file: path, size, mtime_ns, ctime_ns, inode, sha256 (hash mode only), error |
+| `outputs` | Bash → Python CLI (compute node) | Right before `end` of a successful job, when the task has an output check entry | the same fields as `inputs` without sha256, plus n_written |
 | `end` | Bash → Python CLI (compute node) | Subject finishes | subject, task, status, exit_code, duration_hours, error_msg |
 | `command_output` | Bash → Python CLI (compute node) | Script completes (not written for `unzip`) | last 50 lines of the job log, which holds the script's combined stdout and stderr, stored as `stdout` (`stderr` stays empty) |
 
 Status values in `end` events: `SUCCESS`, `FAILED`, `CANCELLED` (SIGTERM/SIGINT caught via trap).
 
 The `start` event always stays the first line of a job's file, since that line is how later events find the file, and `inputs` follows it. The fingerprint is taken after `start` is written, so a failure while taking it cannot cost the job its database entry: the failure goes into the event's `error` field and a warning into the job log, and the job runs as usual. File paths under `$INPUT_DIR` are stored relative to `root`, paths from `input_fingerprint_paths` outside it as absolute paths, and the patterns are stored as expanded on the compute node, since the job's variables are not set where the record is read later.
+
+The `outputs` event is written before `end`, since `merge-logs` may archive the file as soon as `end` is there. Its scope comes from the task's output check entry, worked out at submission (see [Output fingerprints](../configuration/output-checks.md#output-fingerprints)), and `n_written` counts the files modified since the job started. A failed or cancelled job records no outputs, and a failure while taking the fingerprint is handled as for `inputs`.
 
 ### SQLite tables
 

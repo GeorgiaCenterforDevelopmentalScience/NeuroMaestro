@@ -2,6 +2,7 @@
 
 import sqlite3
 from datetime import datetime
+import fnmatch
 import glob
 import hashlib
 import os
@@ -247,7 +248,7 @@ def normalize_fingerprint_mode(value):
     return "off" if value is False else value
 
 
-def expand_input_patterns(patterns, subjects, prefix="", session=""):
+def expand_patterns(patterns, subjects, prefix="", session=""):
     """Fill in the job's environment variables and placeholders, once per subject where {subject} appears."""
     expanded = {}
     for pattern in patterns:
@@ -257,12 +258,17 @@ def expand_input_patterns(patterns, subjects, prefix="", session=""):
     return list(expanded)
 
 
-def collect_input_files(root, patterns):
+def collect_files(root, patterns):
     """Files the patterns match under root, a matched directory taken whole, and the patterns that matched nothing."""
+    # A pattern starting with ! drops every match whose path under root it matches
+    excludes = [p[1:] for p in patterns if p.startswith("!")]
     files, unmatched = set(), []
     for pattern in patterns:
+        if pattern.startswith("!"):
+            continue
         full = pattern if os.path.isabs(pattern) else os.path.join(glob.escape(root), pattern)
-        matches = glob.glob(full, recursive=True)
+        matches = [m for m in glob.glob(full, recursive=True)
+                   if not any(fnmatch.fnmatch(_relative_to(os.path.normpath(m), root), e) for e in excludes)]
         if not matches:
             unmatched.append(pattern)
         for match in matches:
@@ -307,15 +313,11 @@ def fingerprint_file(path, mode="stat"):
     return entry
 
 
-def fingerprint_inputs(input_dir, subjects, prefix="", session="", mode="stat", extra_patterns=()):
-    """The `inputs` event of one job: every file in its input scope with its fingerprint."""
-    started = time.monotonic()
-    root = os.path.normpath(os.path.abspath(input_dir))
-    patterns = expand_input_patterns([*DEFAULT_INPUT_PATTERNS, *extra_patterns], subjects, prefix, session)
-    paths, unmatched = collect_input_files(root, patterns)
+def _file_set_event(event, mode, root, patterns, started):
+    paths, unmatched = collect_files(root, patterns)
     files = [{"path": _relative_to(p, root), **fingerprint_file(p, mode)} for p in paths]
     return {
-        "event": "inputs",
+        "event": event,
         "timestamp": datetime.now().isoformat(),
         "mode": mode,
         "root": root,
@@ -328,6 +330,36 @@ def fingerprint_inputs(input_dir, subjects, prefix="", session="", mode="stat", 
     }
 
 
+def fingerprint_inputs(input_dir, subjects, prefix="", session="", mode="stat", extra_patterns=()):
+    """The `inputs` event of one job: every file in its input scope with its fingerprint."""
+    started = time.monotonic()
+    root = os.path.normpath(os.path.abspath(input_dir))
+    patterns = expand_patterns([*DEFAULT_INPUT_PATTERNS, *extra_patterns], subjects, prefix, session)
+    return _file_set_event("inputs", mode, root, patterns, started)
+
+
+def fingerprint_outputs(scope, subjects, job_start_s):
+    """The `outputs` event of one successful job: every file in its output scope, and how many it wrote."""
+    started = time.monotonic()
+    root = os.path.normpath(scope["root"])
+    event = _file_set_event("outputs", "stat", root, expand_patterns(scope["patterns"], subjects), started)
+    # whole seconds, as check-changes compares them
+    event["n_written"] = sum(1 for f in event["files"] if f.get("mtime_ns", -1) // 10**9 >= int(job_start_s))
+    return event
+
+
+def _job_start_seconds(json_file):
+    with open(json_file) as f:
+        return datetime.fromisoformat(json.loads(f.readline())["timestamp"]).timestamp()
+
+
+def _report_file_problems(label, event):
+    unreadable = [f for f in event["files"] if f.get("error")]
+    if unreadable:
+        typer.echo(f"WARNING: {label} fingerprint could not read {len(unreadable)} file(s), "
+                   f"e.g. {unreadable[0]['path']} ({unreadable[0]['error']})", err=True)
+
+
 def _report_input_fingerprint(event):
     if event.get("error"):
         typer.echo(f"WARNING: input fingerprint failed: {event['error']}", err=True)
@@ -338,10 +370,38 @@ def _report_input_fingerprint(event):
     if unmatched:
         shown = ", ".join(unmatched[:3]) + (" ..." if len(unmatched) > 3 else "")
         typer.echo(f"  No files matched {len(unmatched)} pattern(s): {shown}")
-    unreadable = [f for f in event["files"] if f.get("error")]
-    if unreadable:
-        typer.echo(f"WARNING: input fingerprint could not read {len(unreadable)} file(s), "
-                   f"e.g. {unreadable[0]['path']} ({unreadable[0]['error']})", err=True)
+    _report_file_problems("input", event)
+
+
+def _report_output_fingerprint(event):
+    if event.get("error"):
+        typer.echo(f"WARNING: output fingerprint failed: {event['error']}", err=True)
+        return
+    typer.echo(f"Output fingerprint ({event['mode']}): {event['n_files']} files, "
+               f"{event['total_bytes'] / 1e9:.2f} GB, {event['elapsed_s']:.2f} s, "
+               f"{event['n_written']} written by this job")
+    if not event["n_files"]:
+        typer.echo(f"WARNING: no output files found where the task's output check points ({event['root']})",
+                   err=True)
+    _report_file_problems("output", event)
+
+
+def _append_fingerprint(json_file, label, build, fallback):
+    """Append the event build() returns, or an error event in its place. Never raises."""
+    try:
+        event = build()
+    except Exception as e:
+        event = {**fallback, "timestamp": datetime.now().isoformat(), "n_files": 0, "total_bytes": 0,
+                 "files": [], "error": f"{type(e).__name__}: {e}"}
+    try:
+        with open(json_file, 'a') as f:
+            f.write(json.dumps(event) + '\n')
+            f.flush()
+            os.fsync(f.fileno())
+    except Exception as e:
+        typer.echo(f"WARNING: could not record the {label} fingerprint: {e}", err=True)
+        return None
+    return event
 
 
 def _append_input_fingerprint(json_file, input_dir, subjects, prefix, session, mode, fingerprint_paths):
@@ -349,22 +409,31 @@ def _append_input_fingerprint(json_file, input_dir, subjects, prefix, session, m
     if mode not in FINGERPRINT_MODES:
         typer.echo(f"WARNING: unknown input fingerprint mode '{mode}', using 'stat'", err=True)
         mode = "stat"
+    event = _append_fingerprint(
+        json_file, "input",
+        lambda: fingerprint_inputs(input_dir, subjects, prefix, session, mode,
+                                   json.loads(fingerprint_paths) if fingerprint_paths else []),
+        {"event": "inputs", "mode": mode, "root": input_dir})
+    if event:
+        _report_input_fingerprint(event)
+
+
+def _append_output_fingerprint(json_file, output_scope, subjects):
+    """Append the job's `outputs` event. Failing here is reported but never stops the job."""
     try:
-        extra = json.loads(fingerprint_paths) if fingerprint_paths else []
-        event = fingerprint_inputs(input_dir, subjects, prefix, session, mode, extra)
-    except Exception as e:
-        event = {"event": "inputs", "timestamp": datetime.now().isoformat(), "mode": mode,
-                 "root": input_dir, "n_files": 0, "total_bytes": 0, "files": [],
-                 "error": f"{type(e).__name__}: {e}"}
-    try:
-        with open(json_file, 'a') as f:
-            f.write(json.dumps(event) + '\n')
-            f.flush()
-            os.fsync(f.fileno())
-    except Exception as e:
-        typer.echo(f"WARNING: could not record the input fingerprint: {e}", err=True)
+        scope = dict(json.loads(output_scope))
+    except (ValueError, TypeError) as e:
+        typer.echo(f"WARNING: output fingerprint failed: unreadable scope ({e})", err=True)
         return
-    _report_input_fingerprint(event)
+    if "skip" in scope:
+        typer.echo(f"Output fingerprint: not recorded, {scope['skip']}")
+        return
+    event = _append_fingerprint(
+        json_file, "output",
+        lambda: fingerprint_outputs(scope, subjects, _job_start_seconds(json_file)),
+        {"event": "outputs", "mode": "stat", "root": scope.get("root")})
+    if event:
+        _report_output_fingerprint(event)
 
 
 @app.command("log_start")
@@ -432,9 +501,11 @@ def log_job_end(
     duration_seconds: Optional[float] = None,
     exit_code: Optional[int] = None,
     job_id: Optional[str] = None,
-    db_path: str = "pipeline_jobs.db"
+    db_path: str = "pipeline_jobs.db",
+    subjects: Optional[str] = None,
+    output_scope: Optional[str] = None,
 ):
-    """Log job end to JSON file"""
+    """Log job end to JSON file, after the fingerprint of a successful job's output files"""
     # Resolved outside the try: typer.Exit subclasses RuntimeError, so raising
     # it inside would be swallowed by the handler below.
     json_dir = os.path.join(os.path.dirname(db_path), "json", task_name)
@@ -447,6 +518,10 @@ def log_job_end(
             err=True,
         )
         raise typer.Exit(1)
+
+    # before the end record: once that is written, merge-logs may archive the file
+    if status == "SUCCESS" and output_scope:
+        _append_output_fingerprint(json_file, output_scope, (subjects or "").split() or [subject])
 
     try:
         # Calculate duration
