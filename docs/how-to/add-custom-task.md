@@ -13,7 +13,7 @@ This walkthrough adds a new task called `flanker_preprocess` to the task fMRI pi
 2. Choose the correct type:
    - BIDS-native (depends on `recon`): leave out `multi_stage`. The task waits for `recon` whenever `recon` runs in the same submission. Run with `--bids-prep/post mid`
    - Staged (depends on intermed): add `multi_stage: true`. The prep task waits for every requested intermed task. Without `--intermed` it waits for `recon` when `recon` runs in the same submission. Run with `--staged-prep/post mid`
-3. If the section has both a prep and post step, set `stage: prep` / `stage: post`. The post task then waits for the prep task automatically. Set `input_from` on the post task to the prep task's name so its `$INPUT_DIR` points at the prep output when both run together.
+3. If the section has both a prep and post step, set `stage: prep` / `stage: post`. The post task then waits for the prep task automatically. Set `input_from` on the post task to the prep task's name so its `$INPUT_DIR` points at the prep output, whether or not both run together.
 4. Pick a `name` you won't need to change — it becomes the permanent identifier in the database and checks file.
 5. Add a matching entry under `tasks:` in your project's `{project}_config.yaml`.
 6. Add an entry in `{project}_checks.yaml` to enable `--resume` for the new task.
@@ -55,8 +55,8 @@ subject="$1"
 #   $PREFIX          subject prefix, e.g. "sub-"
 #   $PROJECT         project name, e.g. "my_study"
 #   $SESSION         session label, e.g. "01"
-#   $INPUT_DIR       --input, or the input_from task's output directory when
-#                    that task runs in the same submission
+#   $INPUT_DIR       the input_from task's output directory, or --input when
+#                    that task is unzip or recon and not in this submission
 #   $OUTPUT_DIR      this task's output directory (output_pattern resolved)
 #   $WORK_DIR        working / log directory
 #   $TEMPLATE_DIR    path to MNI templates  (from envir_dir.template_dir)
@@ -130,7 +130,7 @@ flanker:
 | `profile` | **Required.** Resource profile from the `resource_profiles` section in `hpc_config.yaml`, such as `standard`, `heavy_long`, or `light_short`. There is no default: a task without it stops `run` at the pre-flight check, before anything is submitted. |
 | `array` | `true` = SLURM array job (one task per subject). `false` = single job for all subjects. |
 | `scripts` | List of shell scripts to run, relative to `scripts_dir`. |
-| `input_from` | Name of an upstream task. When that task runs in the same submission, `$INPUT_DIR` is set to its resolved `output_pattern` instead of `--input`. It adds no dependency: job ordering comes from the DAG rules (`recon` for non-staged tasks, intermed for staged prep tasks, prep before post within a section). See [Pipeline Reference](../pipeline-reference/index.md#cli-flags-overview). |
+| `input_from` | Name of an upstream task. `$INPUT_DIR` is set to its resolved `output_pattern` instead of `--input`. For `unzip` and `recon` this happens only when they run in the same submission. Any other upstream's folder must exist when the task is submitted without it. It adds no dependency: job ordering comes from the DAG rules (`recon` for non-staged tasks, intermed for staged prep tasks, prep before post within a section). See [Pipeline Reference](../pipeline-reference/index.md#cli-flags-overview). |
 | `output_pattern` | This task's output directory. `{base_output}` is replaced by `--output` with the project name appended, the directory is created before submission, and the result is exported as `$OUTPUT_DIR`. |
 
 For the full list of resource profiles and their CPU/memory/time limits, see [HPC Configuration](../configuration/hpc-config.md).

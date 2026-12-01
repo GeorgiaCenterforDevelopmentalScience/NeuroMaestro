@@ -2,8 +2,8 @@
 test_input_dir_resolution.py
 
 Tests for the actual_input_dir resolution logic in submit_slurm_job.
-The logic redirects INPUT_DIR to the upstream task's output_pattern when that
-upstream task is also part of the current run.
+The logic redirects INPUT_DIR to the upstream task's output_pattern, except for
+a prep upstream (unzip, recon) that is not part of the current run.
 """
 
 import pytest
@@ -142,3 +142,61 @@ class TestActualInputDirResolution:
             project_tasks={"recon": {"output_pattern": "{base_output}/rawdata"}},
         )
         assert f"export INPUT_DIR='{output_dir}/rawdata'" in content
+
+    POST_TASK = {
+        "name": "rest_post",
+        "stage": "post",
+        "profile": "standard_short",
+        "array": True,
+        "scripts": ["xcpd_rs.sh"],
+        "input_from": "rest_preprocess",
+        "output_pattern": "{base_output}/BIDS_derivatives/xcpd",
+    }
+
+    @pytest.mark.parametrize("requested", [["rest_post"], ["rest_preprocess", "rest_post"]])
+    def test_post_task_reads_its_upstream_output_with_or_without_it(self, tmp_path, scripts_dir, requested):
+        output_dir = str(tmp_path / "output")
+        content, _ = _run_submit(
+            tmp_path, scripts_dir,
+            task_config=self.POST_TASK,
+            requested_tasks=requested,
+            output_dir=output_dir,
+        )
+        assert f"export INPUT_DIR='{output_dir}/BIDS_derivatives/fmriprep'" in content
+
+    def test_post_task_alone_follows_an_upstream_output_pattern_overridden_in_project_config(self, tmp_path,
+                                                                                             scripts_dir):
+        output_dir = str(tmp_path / "output")
+        content, _ = _run_submit(
+            tmp_path, scripts_dir,
+            task_config=self.POST_TASK,
+            requested_tasks=["rest_post"],
+            output_dir=output_dir,
+            project_tasks={"rest_preprocess": {"output_pattern": "{base_output}/fmriprep_25"}},
+        )
+        assert f"export INPUT_DIR='{output_dir}/fmriprep_25'" in content
+
+
+class TestMissingUpstreamOutputs:
+
+    @staticmethod
+    def _missing(tmp_path, requested):
+        from neuromaestro.pipeline.utils.hpc_utils import missing_upstream_outputs
+        with patch(PIPELINE_CONFIG_PATH, MOCK_CONFIG):
+            return missing_upstream_outputs(requested, str(tmp_path / "output"), MOCK_PROJECT_CONFIG)
+
+    def test_post_task_alone_without_its_upstream_output_is_reported(self, tmp_path):
+        assert self._missing(tmp_path, ["rest_post"]) == [
+            f"rest_post reads the output of rest_preprocess, which does not exist: "
+            f"{tmp_path / 'output'}/BIDS_derivatives/fmriprep"
+        ]
+
+    def test_existing_upstream_output_is_not_reported(self, tmp_path):
+        (tmp_path / "output" / "BIDS_derivatives" / "fmriprep").mkdir(parents=True)
+        assert self._missing(tmp_path, ["rest_post"]) == []
+
+    def test_upstream_in_the_same_run_is_not_reported(self, tmp_path):
+        assert self._missing(tmp_path, ["rest_preprocess", "rest_post"]) == []
+
+    def test_prep_upstream_outside_the_run_is_read_from_input_and_not_reported(self, tmp_path):
+        assert self._missing(tmp_path, ["rest_preprocess"]) == []

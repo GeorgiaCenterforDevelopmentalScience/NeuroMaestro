@@ -5,7 +5,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
 from dataclasses import dataclass
-from .utils.hpc_utils import wait_for_jobs
+from .utils.hpc_utils import missing_upstream_outputs, wait_for_jobs
 from .dag import DAGExecutor, TaskRegistry
 from .utils.config_utils import (
     PrepChoice,
@@ -213,6 +213,16 @@ def run(
             raise typer.Exit(1)
         
         typer.echo(f"Tasks: {requested_tasks}")
+
+        missing_inputs = missing_upstream_outputs(requested_tasks, output_dir, project_config)
+        if missing_inputs:
+            typer.echo("Error: a task reads the output of a task that is not in this run, "
+                       "and that output is missing under --output:", err=True)
+            for line in missing_inputs:
+                typer.echo(f"  {line}", err=True)
+            typer.echo("Run that task first, add it to this run, or check --output and --project. "
+                       "Nothing was submitted.", err=True)
+            raise typer.Exit(1)
 
         if not skip_bids_validation and not prep:
             if bids_prep or mriqc in (MRIQCChoice.individual, MRIQCChoice.all):

@@ -122,33 +122,18 @@ Keys consumed by the pipeline itself and **not** exported: `name`, `environ`, `s
 
 ### `input_from` → `INPUT_DIR` substitution
 
-When a task declares `input_from: <upstream_task>` in `config.yaml`, the pipeline may override the wrapper's `$INPUT_DIR` to point at the upstream task's output directory instead of the `--input` CLI value.
+When a task declares `input_from: <upstream_task>` in `config.yaml`, the wrapper's `$INPUT_DIR` points at the upstream task's output directory (its merged `output_pattern` with `{base_output}` filled in) instead of the `--input` CLI value. `upstream_output_dir()` in [hpc_utils.py](../../src/neuromaestro/pipeline/utils/hpc_utils.py) makes one exception: an upstream task from the `prep` section (`unzip`, `recon`) that is not in `requested_tasks`, the flat list of task names built from the CLI flags of that `neuromaestro run` call. The raw or BIDS data then sit wherever the user keeps them, which is what `--input` points at.
 
-The substitution logic in `submit_slurm_job()` ([hpc_utils.py](../../src/neuromaestro/pipeline/utils/hpc_utils.py)):
+**Worked example:**
 
-```python
-actual_input_dir = input_dir   # default: the --input CLI value
+| Scenario | `requested_tasks` | `$INPUT_DIR` of the last task |
+|----------|------------------|-------------------------------|
+| `--bids-prep rest --bids-post rest` | `[rest_preprocess, rest_post]` | `{output_dir}/BIDS_derivatives/fmriprep` |
+| `--bids-post rest` alone | `[rest_post]` | `{output_dir}/BIDS_derivatives/fmriprep` |
+| `--prep recon --bids-prep rest` | `[recon, rest_preprocess]` | `{output_dir}/BIDS` |
+| `--bids-prep rest` alone | `[rest_preprocess]` | `--input` value (e.g. `/data/BIDS`) |
 
-if task_config and 'input_from' in task_config:
-    input_from = task_config['input_from']
-    if requested_tasks and input_from in requested_tasks:   # ← key condition
-        upstream_config = find_task_config_by_name(input_from)
-        if upstream_config and 'output_pattern' in upstream_config:
-            actual_input_dir = upstream_config['output_pattern'].format(base_output=output_dir)
-```
-
-**The substitution only fires when the upstream task is in `requested_tasks` for the current invocation.** `requested_tasks` is the flat list of task names built from the CLI flags of that specific `neuromaestro run` call.
-
-**Worked example — `rest_post`:**
-
-| Scenario | `requested_tasks` | `input_from` in list? | `$INPUT_DIR` set to |
-|----------|------------------|----------------------|---------------------|
-| `--bids-prep rest --bids-post rest` | `[rest_preprocess, rest_post]` | Yes | `{output_dir}/BIDS_derivatives/fmriprep` ✓ |
-| `--bids-post rest` alone | `[rest_post]` | No | `--input` value (e.g. `/data/BIDS`) ✗ |
-
-In the second scenario, `rest_post` silently receives the raw BIDS directory as its input instead of the fMRIPrep output. The scripts will fail or process the wrong data. **Either include `--bids-prep` and `--bids-post` in the same `neuromaestro run` call, or point `--input` at the upstream output** (e.g. `/data/processed/my_study/BIDS_derivatives/fmriprep`). The same applies to `dwi_post`/`dwi_preprocess` and any other post task. The substitution adds no dependency edge of its own: a post task waits for its prep task only when both are in the same call.
-
-This is a known limitation of the current implementation: the substitution is scoped to a single invocation rather than resolved globally from `config.yaml` regardless of what was requested.
+Before anything is submitted, `run` calls `missing_upstream_outputs()` and stops with an error naming every requested task whose upstream is not in the call and whose output directory does not exist, as after a change of `--output` or `--project`. The check only looks for the directory. Whether each subject's outputs are complete there is what `check-outputs` reports. The substitution adds no dependency edge of its own: a post task waits for its prep task only when both are in the same call.
 
 ### `wrapper_sections` dict
 

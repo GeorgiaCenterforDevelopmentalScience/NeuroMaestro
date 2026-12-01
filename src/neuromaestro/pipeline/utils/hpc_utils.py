@@ -10,7 +10,8 @@ from typing import Dict, Any, List, Optional, Tuple
 import typer
 import yaml
 
-from .config_utils import checks_config_file, get_config_dir, resolve_scripts_dir
+from .config_utils import (checks_config_file, find_task_config_by_name_with_project, get_all_task_names,
+                           get_config_dir, resolve_scripts_dir)
 from .detect_subjects import subject_id_error
 
 hpc_config: Optional[dict] = None
@@ -532,6 +533,38 @@ def get_script_with_validation(script_name: str, scripts_dir: str) -> Optional[P
     return None
 
 
+def upstream_output_dir(task_config: Optional[Dict[str, Any]], output_dir: str,
+                        project_config: Optional[Dict[str, Any]],
+                        requested_tasks: Optional[List[str]]) -> Optional[str]:
+    """The output folder of the task's input_from task, or None when the task reads --input."""
+    upstream = (task_config or {}).get("input_from")
+    if not upstream:
+        return None
+    # a later run gets the raw or BIDS data as --input, wherever unzip and recon once wrote it
+    if upstream not in (requested_tasks or []) and upstream in get_all_task_names("prep"):
+        return None
+    # merged, so an output_pattern overridden in the project config is where upstream actually writes
+    upstream_config = find_task_config_by_name_with_project(upstream, project_config)
+    if not upstream_config or "output_pattern" not in upstream_config:
+        return None
+    return upstream_config["output_pattern"].format(base_output=output_dir)
+
+
+def missing_upstream_outputs(requested_tasks: List[str], output_dir: str,
+                             project_config: Optional[Dict[str, Any]]) -> List[str]:
+    """Requested tasks whose input_from task is not in this run and whose output folder does not exist."""
+    missing = []
+    for name in requested_tasks:
+        task_config = find_task_config_by_name_with_project(name, project_config)
+        upstream = (task_config or {}).get("input_from")
+        if upstream in requested_tasks:
+            continue
+        path = upstream_output_dir(task_config, output_dir, project_config, requested_tasks)
+        if path and not os.path.isdir(path):
+            missing.append(f"{name} reads the output of {upstream}, which does not exist: {path}")
+    return missing
+
+
 def submit_slurm_job(
     script_name: str,
     subjects: str,
@@ -567,15 +600,7 @@ def submit_slurm_job(
     resources = get_hpc_resources(task_config)
     env_commands = get_environment_commands(task_config, project_config=project_config)
 
-    actual_input_dir = input_dir
-    if task_config and 'input_from' in task_config:
-        input_from = task_config['input_from']
-        if requested_tasks and input_from in requested_tasks:
-            from .config_utils import find_task_config_by_name_with_project
-            # merged, so an output_pattern overridden in the project config is where upstream actually writes
-            upstream_config = find_task_config_by_name_with_project(input_from, project_config)
-            if upstream_config and 'output_pattern' in upstream_config:
-                actual_input_dir = upstream_config['output_pattern'].format(base_output=output_dir)
+    actual_input_dir = upstream_output_dir(task_config, output_dir, project_config, requested_tasks) or input_dir
 
     # Create directories
     Path(work_dir).mkdir(parents=True, exist_ok=True)

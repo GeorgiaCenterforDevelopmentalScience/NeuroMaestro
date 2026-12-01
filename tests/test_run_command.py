@@ -373,3 +373,31 @@ class TestFailures:
         assert result.exit_code == 1
         assert "Error: No tasks specified" in result.output.splitlines()
         assert study.records() == []
+
+
+# ---------------------------------------------------------------------------
+# A post task submitted without its prep task reads the prep task's output
+# ---------------------------------------------------------------------------
+
+class TestPostTaskOnItsOwn:
+
+    POST = ("--bids-post", "rest")
+
+    @staticmethod
+    def _fmriprep(study):
+        return f"{study.root / 'output' / PROJECT}/BIDS_derivatives/fmriprep"
+
+    def test_missing_upstream_output_stops_before_anything_is_recorded_or_submitted(self, study):
+        result = study.invoke(*QUICK, *self.POST, prep=None)
+        assert result.exit_code == 1
+        assert (f"  rest_post reads the output of rest_preprocess, which does not exist: {self._fmriprep(study)}"
+                in result.output.splitlines())
+        assert study.sbatch.calls == []
+        assert study.records() == []
+
+    def test_existing_upstream_output_becomes_its_input(self, study):
+        Path(self._fmriprep(study)).mkdir(parents=True)
+        result = study.invoke(*QUICK, *self.POST, prep=None)
+        assert result.exit_code == 0, result.output
+        wrapper = Path(study.sbatch.calls[0][-1]).read_text(encoding="utf-8")
+        assert f"export INPUT_DIR='{self._fmriprep(study)}'" in wrapper

@@ -35,7 +35,7 @@ In other words: **the CLI selects tasks; the config files configure them.** If a
 | `--mriqc group` | `mriqc_post` | Waits for `mriqc_preprocess` and `recon`, each only if requested in the same command |
 | `--mriqc all` | `mriqc_preprocess` → `mriqc_post` | Sequential: group report waits for all individual jobs |
 
-Multiple flags can be combined freely in one command. The pipeline resolves all dependencies automatically. Dependencies only link tasks requested in the same command: a task whose upstream task is not part of the run has no dependency on it and reads its input from `--input` (see [`input_from` → `INPUT_DIR` substitution](../internals/wrapper-slurm.md#input-from-input-dir-substitution)).
+Multiple flags can be combined freely in one command. The pipeline resolves all dependencies automatically. Dependencies only link tasks requested in the same command: a task whose upstream task is not part of the run has no dependency on it. It still reads that task's output directory, except that a task downstream of `unzip` or `recon` then reads `--input` (see [`input_from` → `INPUT_DIR` substitution](../internals/wrapper-slurm.md#input-from-input-dir-substitution)).
 
 Leave `--intermed` out of a `--staged-prep` run only when the intermed outputs already exist from an earlier run.
 

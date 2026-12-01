@@ -102,8 +102,8 @@ Per-subject tasks (`array: true` in `config.yaml`) are submitted as SLURM array 
 
 **Submitting in stages.** You don't need to submit everything at once. For initial validation, go stage by stage: submit `--prep unzip_recon`, verify the BIDS output, then submit `--intermed`/`--bids-prep`, and so on. Once the pipeline is stable for your dataset, you can submit all stages in a single command.
 
-:::{important}
-**Always submit `--bids-prep` and `--bids-post` in the same command.** The `input_from` mechanism that sets `rest_post`'s `$INPUT_DIR` to the fMRIPrep output directory only activates when the upstream task is included in the same `neuromaestro run` invocation. If you submit `--bids-post rest` alone, `$INPUT_DIR` falls back to your `--input` value and your scripts run against the wrong data without any warning. The same applies to `--bids-post dwi`.
+:::{note}
+**Submitting a post step on its own.** `rest_post` reads fMRIPrep's output folder under `--output`, whether or not `--bids-prep rest` is in the same command, and the same holds for every post task. If that folder does not exist, for example because `--output` or `--project` differs from the earlier run, `run` stops before submitting anything. A post task waits for its prep task only when both are in the same command, so submit it on its own once the prep jobs have finished.
 :::
 
 *`--wait` blocks the terminal and polls until all submitted jobs finish. Only useful in automated scripts; for interactive use you don't need it.*

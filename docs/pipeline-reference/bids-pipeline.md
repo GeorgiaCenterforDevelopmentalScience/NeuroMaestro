@@ -11,7 +11,7 @@ CLI flags: `--bids-prep [rest|dwi]`, `--bids-post [rest|dwi]`
 A BIDS pipeline is any two-step, containerized workflow that operates directly on BIDS-formatted data. The two steps map cleanly onto a preprocessing → postprocessing structure:
 
 - **`--bids-prep`** runs the primary preprocessing container (e.g. fMRIPrep, QSIPrep). This step is computationally heavy and produces minimally preprocessed outputs.
-- **`--bids-post`** runs a downstream analysis container on those outputs (e.g. XCP-D for functional connectivity, QSIRecon for tractography). When `--bids-prep` is in the same command, it automatically waits for it to finish and reads its outputs.
+- **`--bids-post`** runs a downstream analysis container on those outputs (e.g. XCP-D for functional connectivity, QSIRecon for tractography). It reads the `--bids-prep` outputs, and when `--bids-prep` is in the same command it waits for it to finish.
 
 The two built-in examples follow this pattern:
 
@@ -29,7 +29,7 @@ Both steps run as SLURM array jobs (one job per subject) and are independent of 
      +-- [dwi_preprocess]   →  [dwi_post]
 ```
 
-You can run prep and post together or separately, and combine multiple modalities in one command. A post step run without its prep step in the same command has no dependency and reads `--input`, so `--input` must then point at the prep step's output (see the usage examples below):
+You can run prep and post together or separately, and combine multiple modalities in one command. A post step run without its prep step in the same command has no dependency on it, so submit it once the prep jobs have finished. It reads the prep step's output folder under `--output` either way, and `run` stops before submitting anything if that folder does not exist.
 
 ```bash
 neuromaestro run ... --bids-prep rest,dwi --bids-post rest,dwi
@@ -102,8 +102,8 @@ neuromaestro run \
   --bids-prep rest \
   --bids-post rest
 
-# XCP-D only (fMRIPrep already complete): --input must point at the fMRIPrep output
-neuromaestro run ... --input /data/processed/my_study/BIDS_derivatives/fmriprep --bids-post rest
+# XCP-D only (fMRIPrep already complete): reads /data/processed/my_study/BIDS_derivatives/fmriprep
+neuromaestro run ... --input /data/BIDS --bids-post rest
 ```
 
 ---
@@ -170,8 +170,8 @@ neuromaestro run \
 # Preprocessing only
 neuromaestro run ... --bids-prep dwi
 
-# QSIRecon only (QSIPrep already complete): --input must point at the QSIPrep output
-neuromaestro run ... --input /data/processed/my_study/BIDS_derivatives/qsiprep --bids-post dwi
+# QSIRecon only (QSIPrep already complete): reads /data/processed/my_study/BIDS_derivatives/qsiprep
+neuromaestro run ... --input /data/BIDS --bids-post dwi
 ```
 
 ---
