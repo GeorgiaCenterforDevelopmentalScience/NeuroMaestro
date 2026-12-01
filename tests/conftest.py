@@ -53,6 +53,7 @@ MOCK_CONFIG = {
             "profile": "standard",
             "scripts": ["unzip_rename.sh"],
             "output_pattern": "{base_output}/raw",
+            "input_fingerprint_paths": ["**/*.zip"],
         },
         {
             "name": "recon",
@@ -61,6 +62,7 @@ MOCK_CONFIG = {
             "scripts": ["dcm2bids_convert_BIDS.sh"],
             "input_from": "unzip",
             "output_pattern": "{base_output}/BIDS",
+            "input_fingerprint_paths": ["ses-{session}/{prefix}{subject}"],
         },
     ],
     "intermed": [

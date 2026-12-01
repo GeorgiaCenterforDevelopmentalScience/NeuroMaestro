@@ -242,10 +242,9 @@ tasks:
   rest_preprocess:
     input_fingerprint_paths:
       - "$CONTAINER_DIR/$CONTAINER"
-  recon:
-    input_fingerprint_paths:
-      - "ses-{session}/{prefix}{subject}"    # raw data stored session first
 ```
+
+The bundled `config.yaml` sets it for the two prep tasks, whose raw data do not sit in a subject folder at the top of `$INPUT_DIR`: `recon` reads `ses-{session}/{prefix}{subject}`, the DICOMs stored session first, and `unzip` reads every archive below `$INPUT_DIR` (`**/*.zip`). A list set for these tasks in the project config replaces the bundled one, so repeat these paths there when adding others.
 
 The files are only read, never locked or changed. A path that matches nothing is listed in the job log. If the fingerprint cannot be taken, the job log says so and the job runs as usual. The time spent reading the small files counts toward the job's wall time.
 
