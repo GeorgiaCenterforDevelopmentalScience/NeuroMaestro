@@ -1438,11 +1438,13 @@ class TestOutputFingerprintScope:
         assert scope == {"root": self._root("BIDS_derivatives", "fmriprep"),
                          "patterns": ["sub-{subject}", "sub-{subject}[._]*"]}
 
-    def test_wildcard_folder_before_the_subject_is_kept(self, tmp_path):
+    def test_deeper_pattern_also_takes_the_subjects_top_folder(self, tmp_path):
+        # QSIRecon writes sub-X/ at the top beside derivatives/qsirecon-*/sub-X
         scope = self._scope(tmp_path, {"output_path": "{work_dir}/BIDS_derivatives/qsirecon",
                                        "required_files": ["derivatives/qsirecon-*/sub-{subject}*.html"]})
         assert scope["patterns"] == ["derivatives/qsirecon-*/sub-{subject}",
-                                     "derivatives/qsirecon-*/sub-{subject}[._]*"]
+                                     "derivatives/qsirecon-*/sub-{subject}[._]*",
+                                     "sub-{subject}", "sub-{subject}[._]*"]
 
     def test_pattern_is_cut_after_the_session(self, tmp_path):
         scope = self._scope(tmp_path, {"output_path": "{work_dir}/xcpd", "count_check": {

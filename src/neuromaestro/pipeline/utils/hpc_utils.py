@@ -127,12 +127,15 @@ def output_fingerprint_scope(task_config: Dict[str, Any], option_env: Optional[D
     if "{subject}" in rest:
         patterns = [rest]
     else:
-        anchors = [_subject_anchor("/".join(filter(None, [rest, p]))) for p in _check_patterns(entry)]
+        anchors = [a for a in (_subject_anchor("/".join(filter(None, [rest, p]))) for p in _check_patterns(entry)) if a]
         # the anchor itself and its siblings named after it, such as sub-01.html next to sub-01/
-        patterns = list(dict.fromkeys(x for a in anchors if a for x in (a, a + "[._]*")))
+        patterns = [x for a in anchors for x in (a, a + "[._]*")]
+        if anchors and not any("{subject}" in a.split("/")[0] for a in anchors):
+            # BIDS derivatives keep the subject's folder at the top as well, as QSIRecon does beside derivatives/
+            patterns += ["{prefix}{subject}", "{prefix}{subject}[._]*"]
     if not patterns:
         return {"skip": "the task's output check names no subject"}
-    return {"root": os.path.abspath(fill(root)), "patterns": [fill(p) for p in patterns]}
+    return {"root": os.path.abspath(fill(root)), "patterns": list(dict.fromkeys(fill(p) for p in patterns))}
 
 
 def _ensure_hpc_config() -> dict:
