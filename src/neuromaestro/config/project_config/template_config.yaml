@@ -9,9 +9,7 @@ database:
 
 envir_dir:
   container_dir: "/path/to/containers"
-  virtual_envir: "/path/to/conda_env"
   template_dir: "/path/to/template_dir/"
-  atlas_dir: "/path/to/atlas_dir/"
   freesurfer_dir: "/path/to/freesurfer"
   config_dir: "/path/to/config_for_BIDS"
   stimulus_dir: "/path/to/other_processing_scripts"

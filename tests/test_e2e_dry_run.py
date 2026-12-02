@@ -43,9 +43,7 @@ def _write_project_config(config_dir: Path, scripts_dir: Path, envir: Path) -> N
         "database": {"db_path": "$WORK_DIR/database/pipeline_jobs.db"},
         "envir_dir": {
             "container_dir": str(envir / "containers"),
-            "virtual_envir": str(envir / "conda_env"),
             "template_dir": str(envir / "templates"),
-            "atlas_dir": str(envir / "atlas"),
             "freesurfer_dir": str(envir / "freesurfer"),
             "config_dir": str(envir / "bids_config"),
             "stimulus_dir": str(envir / "stimulus"),
@@ -222,8 +220,7 @@ class TestWrappersWereGenerated:
 
     def test_envir_dir_becomes_exported_variables(self, dry_run):
         body = dry_run.wrappers["unzip_rename"]
-        for var in ("ATLAS_DIR", "CONFIG_DIR", "CONTAINER_DIR", "FREESURFER_DIR",
-                    "STIMULUS_DIR", "TEMPLATE_DIR", "VIRTUAL_ENVIR"):
+        for var in ("CONFIG_DIR", "CONTAINER_DIR", "FREESURFER_DIR", "STIMULUS_DIR", "TEMPLATE_DIR"):
             assert f"export {var}=" in body, var
 
     def test_wrapper_points_at_the_real_script(self, dry_run):

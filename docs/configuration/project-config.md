@@ -24,9 +24,7 @@ database:
 # 2. envir_dir paths become $UPPERCASE env vars in every wrapper script
 envir_dir:
   container_dir: "/work/cglab/containers"
-  virtual_envir: "/work/cglab/conda_env"
   template_dir: "/work/cglab/projects/BRANCH/all_data/for_AFNI/"
-  atlas_dir: "/work/cglab/projects/BRANCH/all_data/for_AFNI/"
   freesurfer_dir: "/work/cglab/containers/.licenses/freesurfer"
   config_dir: "/work/cglab/conda_env/config_for_BIDS"
   stimulus_dir: "/work/cglab/projects/BRANCH/all_data/for_AFNI/processing_scripts"
@@ -172,9 +170,7 @@ All paths become `$UPPERCASE_ENV_VARS` inside wrapper scripts:
 | Field | Env var | Purpose |
 |-------|---------|---------|
 | `container_dir` | `$CONTAINER_DIR` | Singularity `.sif` files (required) |
-| `virtual_envir` | `$VIRTUAL_ENVIR` | Conda/venv base |
 | `template_dir` | `$TEMPLATE_DIR` | MRI templates and atlases |
-| `atlas_dir` | `$ATLAS_DIR` | Parcellation atlases |
 | `freesurfer_dir` | `$FREESURFER_DIR` | FreeSurfer license |
 | `config_dir` | `$CONFIG_DIR` | BIDS conversion configs |
 | `stimulus_dir` | `$STIMULUS_DIR` | Task timing/stimulus files |

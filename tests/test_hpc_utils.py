@@ -1232,7 +1232,7 @@ class TestReservedEnvNames:
         with patch(PIPELINE_CONFIG_PATH, MOCK_CONFIG), patch(HPC_CONFIG_PATH, MOCK_HPC_CONFIG):
             _wrapper, sections = self._build(
                 tmp_path, scripts_dir, {"name": "t", "profile": "standard"})
-        for var in ("ATLAS_DIR", "TEMPLATE_DIR", "FREESURFER_DIR", "STIMULUS_DIR"):
+        for var in ("TEMPLATE_DIR", "FREESURFER_DIR", "STIMULUS_DIR"):
             assert f"export {var}=" in sections["global_env_vars"], var
 
     # ---- names bash cannot export -------------------------------------------

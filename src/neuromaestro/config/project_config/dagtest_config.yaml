@@ -9,11 +9,8 @@ database:
 
 envir_dir:
   container_dir: "/work/cglab/containers"
-  virtual_envir: "/work/cglab/conda_env"
   template_dir: "/work/cglab/projects/BRANCH/all_data/for_AFNI/"
-  atlas_dir: "/work/cglab/projects/BRANCH/all_data/for_AFNI/"
   freesurfer_dir: "/work/cglab/containers/.licenses/freesurfer"
-  config_dir: "/work/cglab/conda_env/config_for_BIDS"
   stimulus_dir: "/work/cglab/projects/BRANCH/all_data/for_AFNI/processing_scripts"
 
 # Global Python Environment

@@ -90,10 +90,8 @@ neuromaestro init /path/to/ds027_study
 | Field | Shipped value | What it needs to be |
 |-------|--------------|---------------------|
 | `envir_dir.container_dir` | a site path | Directory holding the `.sif` containers |
-| `envir_dir.virtual_envir` | a site path | The Python environment used on compute nodes |
-| `envir_dir.template_dir`, `atlas_dir` | a site path | Your AFNI and atlas template directory |
+| `envir_dir.template_dir` | a site path | Directory holding the AFNI template named by `TEMPLATE` |
 | `envir_dir.freesurfer_dir` | a site path | Directory containing `license.txt` |
-| `envir_dir.config_dir` | a site path | BIDS App config directory |
 | `envir_dir.stimulus_dir` | a site path | Timing files generated in Step 3 |
 
 The `global_python` and `modules` blocks use Lmod module names from the original cluster (`ml AFNI/24.3.06-foss-2023a` and similar). Substitute the module names your site actually provides. See [Project Config Guide](../configuration/project-config.md).

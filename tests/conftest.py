@@ -197,9 +197,7 @@ MOCK_PROJECT_CONFIG = {
     "envir_dir": {
         # /tmp paths — local filesystem, .exists() returns instantly
         "container_dir": "/tmp/mock_cglab/containers",
-        "virtual_envir": "/tmp/mock_cglab/conda_env",
         "template_dir": "/tmp/mock_cglab/projects/BRANCH/all_data/for_AFNI",
-        "atlas_dir": "/tmp/mock_cglab/projects/BRANCH/all_data/for_AFNI",
         "freesurfer_dir": "/tmp/mock_cglab/containers/.licenses/freesurfer",
         "config_dir": "/tmp/mock_cglab/conda_env/config_for_BIDS",
         "stimulus_dir": "/tmp/mock_cglab/projects/BRANCH/all_data/for_AFNI/processing_scripts",
