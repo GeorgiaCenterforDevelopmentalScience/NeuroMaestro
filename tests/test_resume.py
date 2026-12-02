@@ -8,11 +8,16 @@ Tests for DAGExecutor.execute() resume mode (dag.py):
   - DAG dependency order preserved under resume
     (rest_post waits for rest_preprocess even when recon is skipped)
   - subjects rerun upstream are rerun downstream, and a complete group task after them reruns
+  - skipped subjects whose recorded inputs changed are named
 """
+
+import sqlite3
 
 import pytest
 from unittest.mock import patch, MagicMock
 
+from neuromaestro.pipeline.utils.job_db import log_job_end, log_job_start
+from neuromaestro.pipeline.utils.merge_logs_create_db import merge_json_to_db
 from tests.conftest import MOCK_CONFIG, MOCK_PROJECT_CONFIG
 
 CONFIG_PATH = "neuromaestro.pipeline.utils.config_utils.config"
@@ -38,7 +43,7 @@ class TestDAGExecutorResume:
     def _run_execute(self, requested_tasks, completed_map,
                      checks_config_path="fake_checks.yaml",
                      group_tasks=(), group_passes=True, group_rows=None,
-                     unchecked=(), group_fails=()):
+                     unchecked=(), group_fails=(), db_path=None):
         executor = make_executor()
 
         mock_execute = MagicMock(side_effect=lambda node, **kwargs: [f"job_{node.name}"])
@@ -77,6 +82,7 @@ class TestDAGExecutorResume:
                 project_config=MOCK_PROJECT_CONFIG,
                 resume=True,
                 checks_config_path=checks_config_path,
+                db_path=db_path,
             )
 
         return executor, all_job_ids, mock_execute, mock_checker
@@ -363,6 +369,111 @@ class TestResumeRerunsDownstream:
             group_fails={"rest_preprocess"},
         )
         assert _submitted_tasks(mock_execute) == ["rest_preprocess"]
+
+
+class TestResumeNamesChangedInputs:
+    """Subjects resume skips whose recorded inputs changed since their last successful run are named, not rerun."""
+
+    SUBJECTS = ["001", "002", "003"]
+    _run_execute = TestDAGExecutorResume._run_execute
+    LOOKUP = "neuromaestro.pipeline.dag.changed_input_counts"
+
+    @pytest.fixture
+    def db(self, tmp_path):
+        path = tmp_path / "pipeline_jobs.db"
+        path.write_bytes(b"")
+        return str(path)
+
+    def _run(self, db, counts, **kwargs):
+        with patch(self.LOOKUP, return_value=counts) as lookup:
+            _, _, mock_execute, _ = self._run_execute(db_path=db, **kwargs)
+        return mock_execute, lookup
+
+    def test_skipped_subjects_with_changed_inputs_are_named_and_stay_skipped(self, db, capsys):
+        mock_execute, lookup = self._run(db, {"003": 2}, requested_tasks=["rest_preprocess"],
+                                         completed_map={"rest_preprocess": ["001", "003"]})
+        lookup.assert_called_once_with(db, "rest_preprocess", "01", ["001", "003"])
+        assert _submitted(mock_execute, "rest_preprocess") == ["002"]
+        assert ("[resume] rest_preprocess: inputs changed since the last successful run of 1 skipped subject(s): "
+                "003. To rerun them, pass them to --subjects without --resume. check-changes lists the files."
+                ) in capsys.readouterr().out.splitlines()
+
+    def test_a_task_skipped_whole_is_looked_up_too(self, db, capsys):
+        mock_execute, lookup = self._run(db, {"002": 5, "001": 1}, requested_tasks=["rest_preprocess"],
+                                         completed_map={"rest_preprocess": self.SUBJECTS})
+        lookup.assert_called_once_with(db, "rest_preprocess", "01", self.SUBJECTS)
+        mock_execute.assert_not_called()
+        assert any(line.startswith("[resume] rest_preprocess: inputs changed since the last successful run of "
+                                   "2 skipped subject(s): 001, 002. ")
+                   for line in capsys.readouterr().out.splitlines())
+
+    def test_subjects_rerun_for_an_upstream_task_are_not_looked_up(self, db):
+        _, lookup = self._run(db, {}, requested_tasks=["rest_preprocess", "rest_post"],
+                              completed_map={"rest_preprocess": ["001", "003"], "rest_post": self.SUBJECTS})
+        assert lookup.call_args_list[-1].args == (db, "rest_post", "01", ["001", "003"])
+
+    def test_nothing_skipped_needs_no_lookup(self, db):
+        _, lookup = self._run(db, {"001": 1}, requested_tasks=["rest_preprocess"], completed_map={})
+        lookup.assert_not_called()
+
+    def test_unchanged_inputs_print_nothing(self, db, capsys):
+        self._run(db, {}, requested_tasks=["rest_preprocess"], completed_map={"rest_preprocess": ["001"]})
+        assert not any("inputs changed" in line for line in capsys.readouterr().out.splitlines())
+
+    def test_skipped_group_run_with_changed_inputs_is_named(self, db, capsys):
+        mock_execute, lookup = self._run(db, {None: 4}, requested_tasks=["rest_preprocess"],
+                                         completed_map={}, group_tasks={"rest_preprocess"})
+        lookup.assert_called_once_with(db, "rest_preprocess", "01", None)
+        mock_execute.assert_not_called()
+        assert ("[resume] rest_preprocess: 4 input file(s) changed since the last successful group run. "
+                "To rerun it, run the task without --resume. check-changes lists the files."
+                ) in capsys.readouterr().out.splitlines()
+
+    def test_a_group_task_reads_only_its_group_run(self, db, capsys):
+        self._run(db, {"001": 3}, requested_tasks=["rest_preprocess"], completed_map={},
+                  group_tasks={"rest_preprocess"})
+        assert not any("changed since" in line for line in capsys.readouterr().out.splitlines())
+
+    def test_a_group_task_that_reruns_is_not_looked_up(self, db):
+        _, lookup = self._run(db, {None: 4}, requested_tasks=["rest_preprocess"], completed_map={},
+                              group_tasks={"rest_preprocess"}, group_passes=False)
+        lookup.assert_not_called()
+
+    def test_without_a_database_nothing_is_looked_up(self, tmp_path):
+        _, lookup = self._run(str(tmp_path / "missing.db"), {"001": 1}, requested_tasks=["rest_preprocess"],
+                              completed_map={"rest_preprocess": ["001"]})
+        lookup.assert_not_called()
+
+    def test_unreadable_database_warns_and_the_run_goes_on(self, db, capsys):
+        with patch(self.LOOKUP, side_effect=sqlite3.DatabaseError("file is not a database")):
+            _, _, mock_execute, _ = self._run_execute(["rest_preprocess"], {"rest_preprocess": ["001"]}, db_path=db)
+        assert _submitted(mock_execute, "rest_preprocess") == ["002", "003"]
+        assert ("Warning: [resume] rest_preprocess: could not compare the recorded inputs: file is not a database"
+                ) in capsys.readouterr().err.splitlines()
+
+
+class TestChangedInputsFromARealDatabase:
+
+    SUBJECTS = ["001", "002"]
+    _run_execute = TestDAGExecutorResume._run_execute
+
+    def test_the_subject_whose_input_changed_is_named(self, tmp_path, capsys):
+        bids = tmp_path / "BIDS"
+        db = tmp_path / "work" / "database" / "pipeline_jobs.db"
+        for subject in self.SUBJECTS:
+            anat = bids / f"sub-{subject}" / "anat"
+            anat.mkdir(parents=True)
+            (anat / f"sub-{subject}_T1w.nii.gz").write_bytes(b"t1")
+            common = dict(session="01", job_id=f"7700_{subject}", db_path=str(db))
+            log_job_start(subject, "rest_preprocess", input_dir=str(bids), prefix="sub-", **common)
+            log_job_end(subject, "rest_preprocess", "SUCCESS", **common)
+        merge_json_to_db(str(db.parent / "json"), str(db))
+        (bids / "sub-002" / "anat" / "sub-002_T1w.nii.gz").write_bytes(b"re-converted")
+
+        self._run_execute(["rest_preprocess"], {"rest_preprocess": self.SUBJECTS}, db_path=str(db))
+        assert any(line.startswith("[resume] rest_preprocess: inputs changed since the last successful run of "
+                                   "1 skipped subject(s): 002. ")
+                   for line in capsys.readouterr().out.splitlines())
 
 
 class TestResumeChecksTheOutputTree:

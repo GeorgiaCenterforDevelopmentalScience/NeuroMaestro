@@ -6,6 +6,7 @@ Tests for pipeline/utils/change_checker.py and the check-changes command:
   - check_changes: latest successful job per subject, task and session, and per task and session
     for a group task, added files, jobs without a record, filters, a database from before fingerprints,
     output records next to input records
+  - changed_input_counts: changed inputs per skipped subject or group run, as --resume asks for them
   - check-changes: summary, CSV, missing database
 """
 
@@ -22,6 +23,7 @@ from neuromaestro.pipeline.utils import change_checker
 from neuromaestro.pipeline.utils.change_checker import (
     CSV_FIELDS,
     ChangeReport,
+    changed_input_counts,
     check_changes,
     classify,
     summary_lines,
@@ -301,6 +303,70 @@ class TestOutputChanges:
         report = check_changes(str(study.db))
         assert (report.checked, len(report.unrecorded)) == (1, 0)
         assert self._roles(report) == {("output", "missing", "sub-001.html")}
+
+
+class TestChangedInputCounts:
+    """What --resume asks for the subjects it skips."""
+
+    def test_changed_files_are_counted_per_subject(self, study):
+        _run(study, "001")
+        _run(study, "002")
+        _merge(study)
+        study.t1.write_bytes(b"re-converted")
+        (study.t1.parent / "sub-001_T2w.nii.gz").write_bytes(b"t2")
+        study.t1.parent.joinpath("sub-001_T1w.json").write_text("{}")
+        assert changed_input_counts(str(study.db), "rest_preprocess", "01") == {"001": 3}
+
+    def test_missing_files_count(self, study):
+        _run(study)
+        _merge(study)
+        study.t1.unlink()
+        assert changed_input_counts(str(study.db), "rest_preprocess", "01") == {"001": 1}
+
+    def test_metadata_only_changes_are_left_out(self, study):
+        big = study.t1.with_name("sub-001_dwi.nii.gz")
+        big.write_bytes(b"x" * 1_000_000)
+        _run(study)
+        _merge(study)
+        TestCheckInputChanges._replace_keeping_timestamps(big, b"y" * 1_000_000)
+        assert changed_input_counts(str(study.db), "rest_preprocess", "01") == {}
+
+    def test_only_the_named_task_session_and_subjects(self, study):
+        _run(study, "001")
+        _run(study, "002")
+        _run(study, "001", task="rest_post")
+        _merge(study)
+        (study.bids / "dataset_description.json").write_text('{"Name": "x"}')
+        assert changed_input_counts(str(study.db), "rest_preprocess", "01", ["002"]) == {"002": 1}
+        assert changed_input_counts(str(study.db), "rest_post", "01") == {"001": 1}
+        assert changed_input_counts(str(study.db), "rest_preprocess", "02") == {}
+
+    def test_only_the_latest_successful_run_counts(self, study):
+        _run(study, job_id="first")
+        study.t1.write_bytes(b"version two")
+        _run(study, job_id="second")
+        _merge(study)
+        _start_at(study, {"first": 10, "second": 11})
+        assert changed_input_counts(str(study.db), "rest_preprocess", "01") == {}
+
+    def test_a_group_run_is_counted_under_none(self, study):
+        _run(study, "001", task="mriqc_post", job_id="5001", subjects="001 002")
+        _merge(study)
+        study.t1.write_bytes(b"re-converted")
+        assert changed_input_counts(str(study.db), "mriqc_post", "01") == {None: 1}
+
+    def test_changed_outputs_are_not_counted(self, study):
+        out = study.db.parent.parent.parent / "out"
+        (out / "sub-001").mkdir(parents=True)
+        (out / "sub-001" / "result.nii.gz").write_bytes(b"result")
+        TestOutputChanges._run(study, out)
+        (out / "sub-001" / "result.nii.gz").unlink()
+        assert changed_input_counts(str(study.db), "rest_post", "01") == {}
+
+    def test_database_from_before_fingerprints_has_nothing_to_count(self, tmp_path):
+        db = tmp_path / "old.db"
+        _old_database(db)
+        assert changed_input_counts(str(db), "rest_preprocess", "01") == {}
 
 
 class TestSummary:

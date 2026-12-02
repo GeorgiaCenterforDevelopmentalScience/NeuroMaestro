@@ -12,6 +12,7 @@
 - Successful jobs also record a fingerprint of their output files, found through the output checks.
 - `check-changes` lists changed output files as well.
 - `check-changes` compares small files by content, so a copy or restore that left them unchanged is not listed.
+- `--resume` names the skipped subjects whose input files changed since their last successful run.
 
 ### Changed
 - Python 3.11 or newer is required, since Python 3.10 is no longer maintained.

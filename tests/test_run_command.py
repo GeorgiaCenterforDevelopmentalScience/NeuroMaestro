@@ -193,6 +193,39 @@ class TestResume:
         assert "Warning: --resume requested but no checks config found. Proceeding without skipping." in result.output
         assert len(study.sbatch.calls) == 2
 
+    @staticmethod
+    def _write_checks(study):
+        # both tasks checked and incomplete, so nothing is skipped and no task goes unchecked
+        checks = study.config_dir / "results_check" / f"{PROJECT}_checks.yaml"
+        checks.parent.mkdir(exist_ok=True)
+        entry = {"output_path": "{work_dir}/{prefix}{subject}", "required_files": ["never_written.txt"]}
+        checks.write_text(yaml.dump({"unzip": entry, "recon": entry}), encoding="utf-8")
+
+    def test_earlier_logs_are_merged_first_and_this_run_keeps_its_own(self, study):
+        self._write_checks(study)
+        study.invoke(*QUICK)
+        result = study.invoke(*QUICK, "--resume")
+        assert result.exit_code == 0, result.output
+        assert "[resume] Merging job logs into the database to compare recorded inputs:" in result.output.splitlines()
+        with closing(sqlite3.connect(study.root / "work" / "database" / "pipeline_jobs.db")) as conn:
+            assert conn.execute("SELECT COUNT(*) FROM pipeline_executions").fetchone() == (1,)
+        # merged after its start was logged, this run's own log would be archived before its end is written
+        start, end = study.records()
+        assert (start["event"], end["event"], end["status"]) == ("pipeline_start", "pipeline_update", "COMPLETED")
+        assert start["execution_id"] == end["execution_id"]
+
+    def test_a_dry_run_merges_nothing(self, study):
+        self._write_checks(study)
+        with patch("neuromaestro.pipeline.utils.merge_logs_create_db.merge_once") as merge:
+            result = study.invoke(*QUICK, "--resume", "--dry-run")
+        assert result.exit_code == 0, result.output
+        merge.assert_not_called()
+
+    def test_resume_without_a_checks_config_merges_nothing(self, study):
+        with patch("neuromaestro.pipeline.utils.merge_logs_create_db.merge_once") as merge:
+            study.invoke(*QUICK, "--resume")
+        merge.assert_not_called()
+
     def test_without_resume_no_checks_config_is_looked_up(self, study):
         with patch.object(DAGExecutor, "execute", return_value=({}, {})) as execute, \
                 patch("neuromaestro.pipeline.utils.output_checker.load_checks_config") as load:

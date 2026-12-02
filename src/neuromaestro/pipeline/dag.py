@@ -7,10 +7,13 @@ DAG dependency rules:
   5. Within each config section: post -> prep
 """
 
+import os
+import sqlite3
 from typing import List, Optional, Dict, Any, Set
 from dataclasses import dataclass, field
 from collections import deque
 import typer
+from .utils.change_checker import changed_input_counts
 from .utils.output_checker import OutputChecker
 
 @dataclass
@@ -163,12 +166,12 @@ class DAGExecutor:
 
         # Resume: initialise OutputChecker once if --resume was requested
         checker = None
+        session = (option_env or {}).get('session', '01')
         # what resume reruns upstream is rerun downstream too, since those results were built from it
         rerun_subjects: Dict[str, Set[str]] = {}
         rerun_groups: Set[str] = set()
         if resume and checks_config_path:
             prefix = (project_config or {}).get('prefix', 'sub-')
-            session = (option_env or {}).get('session', '01')
             checker = OutputChecker(
                 # Checks resolve against the output tree: output_pattern writes the
                 # task subdirectories under output_dir, not under work_dir.
@@ -213,6 +216,7 @@ class DAGExecutor:
                     if rows and all(r["status"] == "PASS" for r in rows):
                         if not upstream_reran:
                             typer.echo(f"[resume] {task_name}: group result complete, skipping task.")
+                            self._report_changed_inputs(db_path, task_name, session, None)
                             all_job_ids[task_name] = []
                             node.completed = True
                             continue
@@ -235,6 +239,7 @@ class DAGExecutor:
                             f"[resume] {task_name}: rerunning {len(inherited)} completed subject(s) "
                             f"that an upstream task reruns: {', '.join(inherited)}"
                         )
+                    self._report_changed_inputs(db_path, task_name, session, skipped)
                     if not pending:
                         typer.echo(f"[resume] {task_name}: all subjects complete, skipping task.")
                         all_job_ids[task_name] = []
@@ -277,6 +282,28 @@ class DAGExecutor:
             node.completed = True
         
         return all_job_ids, context
+
+    @staticmethod
+    def _report_changed_inputs(db_path: Optional[str], task_name: str, session: str,
+                               skipped: Optional[List[str]]) -> None:
+        """Name the skipped subjects, or the skipped group run (skipped None), whose recorded inputs changed since."""
+        if skipped == [] or not db_path or not os.path.isfile(db_path):
+            return
+        try:
+            counts = changed_input_counts(db_path, task_name, session, skipped)
+        except sqlite3.Error as e:
+            typer.echo(f"Warning: [resume] {task_name}: could not compare the recorded inputs: {e}", err=True)
+            return
+        if skipped is None:
+            if counts.get(None):
+                typer.echo(f"[resume] {task_name}: {counts[None]} input file(s) changed since the last successful "
+                           "group run. To rerun it, run the task without --resume. check-changes lists the files.")
+            return
+        changed = [s for s in skipped if counts.get(s)]
+        if changed:
+            typer.echo(f"[resume] {task_name}: inputs changed since the last successful run of {len(changed)} "
+                       f"skipped subject(s): {', '.join(changed)}. To rerun them, pass them to --subjects "
+                       "without --resume. check-changes lists the files.")
 
     def _validate_all_scripts(self, project_config: Optional[Dict]) -> None:
         from pathlib import Path

@@ -70,7 +70,7 @@ For full dependency and parallel execution behavior, see [Pipeline Reference →
 | Option | Description |
 |--------|-------------|
 | `--dry-run` | Print the DAG execution plan and a summary without submitting. Wrapper scripts are still written to `{--work}/{project}/log/wrapper/` so you can inspect them. |
-| `--resume` | Skip subjects whose outputs already pass checks in `{project}_checks.yaml`, except where an earlier task in the run reruns them. Submits full count with warning if file is missing. |
+| `--resume` | Skip subjects whose outputs already pass checks in `{project}_checks.yaml`, except where an earlier task in the run reruns them, and name skipped subjects whose inputs changed. Submits full count with warning if file is missing. |
 | `--skip-preflight` | Skip pre-flight config schema checks. |
 | `--skip-bids-validation` | Skip BIDS format validation (runs automatically when `--bids-prep` or `--mriqc individual/all` is used without `--prep`) and the check that each subject has a directory in `--input` (which `--prep` runs skip anyway). |
 | `--wait` | Wait for all submitted jobs to complete before exiting |
@@ -130,6 +130,8 @@ Prints the DAG execution plan (each task with the tasks it waits for) and a summ
 Before submitting each task's array job, the pipeline calls `OutputChecker` to find which subjects already have valid outputs. Only pending subjects are included in the array. If a task has no pending subjects at all, it is skipped entirely and downstream tasks are submitted without a dependency on it.
 
 A subject that resume submits for one task is also submitted for the tasks after it in the same run, even where their outputs pass, because those outputs were built from what the earlier task is about to rewrite. A line `[resume] {task}: rerunning N completed subject(s) that an upstream task reruns: ...` names them. A group task after it is submitted again for the same reason. A task without an entry in the checks file submits every subject, and this is not passed on, since nothing shows that its results were incomplete.
+
+A real run with `--resume` first merges the job logs into the database, as `merge-logs` does. For each subject it skips, it then compares the input files that the subject's latest successful job recorded with the disk now, as [`check-changes`](database-commands.md) does. Skipped subjects whose inputs changed are named in a line `[resume] {task}: inputs changed since the last successful run of N skipped subject(s): ...`, and a skipped group task gets a similar line. They are not rerun: pass them to `--subjects` without `--resume` to rerun them. A file of 1 MB or more whose change time or inode alone differs is not counted.
 
 If `{project}_checks.yaml` is missing, `--resume` prints a warning and has no effect: all subjects are submitted.
 

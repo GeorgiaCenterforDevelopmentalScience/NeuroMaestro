@@ -144,12 +144,24 @@ def compare_file_set(root: str, patterns: List[str], recorded_files: List[dict],
     return changes
 
 
+def _has_file_sets(conn) -> bool:
+    return conn.execute("SELECT 1 FROM sqlite_master "
+                        "WHERE type = 'table' AND name = 'job_file_sets'").fetchone() is not None
+
+
+def _compare_recorded_set(conn, set_id: int, stat_cache: dict, glob_cache: dict) -> List[dict]:
+    file_set = conn.execute("SELECT root, patterns FROM job_file_sets WHERE id = ?", (set_id,)).fetchone()
+    recorded = [dict(r) for r in conn.execute(
+        "SELECT path, size, mtime_ns, ctime_ns, inode, sha256 FROM job_files WHERE set_id = ?", (set_id,))]
+    return compare_file_set(file_set["root"], json.loads(file_set["patterns"] or "[]"),
+                            recorded, stat_cache, glob_cache)
+
+
 def check_changes(db_path: str, tasks=None, subjects=None, sessions=None) -> ChangeReport:
     """Every recorded input and output file changed since the latest successful job, see latest_successful_jobs."""
     conn = _connect_read_only(db_path)
     try:
-        if not conn.execute("SELECT 1 FROM sqlite_master "
-                            "WHERE type = 'table' AND name = 'job_file_sets'").fetchone():
+        if not _has_file_sets(conn):
             return ChangeReport(has_records=False)
         report = ChangeReport(has_records=True)
         stat_cache: dict = {}
@@ -161,19 +173,34 @@ def check_changes(db_path: str, tasks=None, subjects=None, sessions=None) -> Cha
                 continue
             report.checked += 1
             for role, set_id in set_ids.items():
-                file_set = conn.execute("SELECT root, patterns FROM job_file_sets WHERE id = ?",
-                                        (set_id,)).fetchone()
-                recorded = [dict(r) for r in conn.execute(
-                    "SELECT path, size, mtime_ns, ctime_ns, inode, sha256 FROM job_files WHERE set_id = ?",
-                    (set_id,))]
-                changes = compare_file_set(file_set["root"], json.loads(file_set["patterns"] or "[]"),
-                                           recorded, stat_cache, glob_cache)
                 report.rows.extend(
                     {"task": job["task_name"], "subject": job["subject"], "session": job["session"],
                      "job_id": job["job_id"], "job_start": job["start_time"], "role": role, **change}
-                    for change in changes
+                    for change in _compare_recorded_set(conn, set_id, stat_cache, glob_cache)
                 )
         return report
+    finally:
+        conn.close()
+
+
+def changed_input_counts(db_path: str, task: str, session: str,
+                         subjects: Optional[List[str]] = None) -> Dict[Optional[str], int]:
+    """Input files changed since the task's latest successful run, per subject (None for a group run), metadata-only changes left out."""
+    conn = _connect_read_only(db_path)
+    try:
+        if not _has_file_sets(conn):
+            return {}
+        counts: Dict[Optional[str], int] = {}
+        stat_cache: dict = {}
+        glob_cache: dict = {}
+        for job in latest_successful_jobs(conn, [task], subjects, [session]):
+            if job["input_set_id"] is None:
+                continue
+            changes = _compare_recorded_set(conn, job["input_set_id"], stat_cache, glob_cache)
+            n = sum(1 for change in changes if change["change"] != "metadata")
+            if n:
+                counts[None if _is_group_job(job["job_id"]) else job["subject"]] = n
+        return counts
     finally:
         conn.close()
 

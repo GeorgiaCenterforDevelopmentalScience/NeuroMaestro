@@ -271,6 +271,23 @@ def run(
         if db_dir:
             os.makedirs(db_dir, exist_ok=True)
 
+        # Resume: locate per-project checks config
+        checks_config_path = None
+        if resume:
+            from .utils.output_checker import load_checks_config
+            try:
+                checks_config_path = load_checks_config(project)
+                typer.echo(f"[resume] Loaded output checks: {checks_config_path}")
+            except FileNotFoundError as e:
+                typer.echo(f"Warning: {e}", err=True)
+                typer.echo("Warning: --resume requested but no checks config found. "
+                           "Proceeding without skipping.", err=True)
+        if checks_config_path and not dry_run:
+            # before this run's execution log exists, which the merge would archive
+            from .utils.merge_logs_create_db import merge_once
+            typer.echo("[resume] Merging job logs into the database to compare recorded inputs:")
+            merge_once(original_work_dir or work_dir, db_path)
+
         # Log execution start
         execution_id = log_pipeline_execution(
             command_line=command_line,
@@ -285,18 +302,6 @@ def run(
             db_path=db_path
         )
         typer.echo(f"Execution ID: {execution_id}")
-
-        # Resume: locate per-project checks config
-        checks_config_path = None
-        if resume:
-            from .utils.output_checker import load_checks_config
-            try:
-                checks_config_path = load_checks_config(project)
-                typer.echo(f"[resume] Loaded output checks: {checks_config_path}")
-            except FileNotFoundError as e:
-                typer.echo(f"Warning: {e}", err=True)
-                typer.echo("Warning: --resume requested but no checks config found. "
-                           "Proceeding without skipping.", err=True)
 
         # Execute DAG
         all_job_ids, context = dag_executor.execute(

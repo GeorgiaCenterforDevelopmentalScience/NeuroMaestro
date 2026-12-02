@@ -75,7 +75,7 @@ neuromaestro run \
   --resume
 ```
 
-The pipeline checks `{project}_checks.yaml` for each task and excludes subjects that already passed, printing a `[resume] {task}: skipping N completed subject(s): ...` line for each task where it skipped any. Subjects with missing or incomplete outputs are submitted as normal, and so are the same subjects in the tasks after them. See [`run --resume`](../cli-reference/run.md) for details.
+The pipeline checks `{project}_checks.yaml` for each task and excludes subjects that already passed, printing a `[resume] {task}: skipping N completed subject(s): ...` line for each task where it skipped any. Subjects with missing or incomplete outputs are submitted as normal, and so are the same subjects in the tasks after them. Skipped subjects whose input files changed since their last successful run are named but not rerun. To rerun them, use Option 1 with their IDs. See [`run --resume`](../cli-reference/run.md) for details.
 
 :::{note}
 `--resume` requires `{project}_checks.yaml` to exist inside `<config-dir>/results_check/`. See [Output Checks Configuration](../configuration/output-checks.md) for how to define check rules.
