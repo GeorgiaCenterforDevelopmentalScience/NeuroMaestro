@@ -39,6 +39,11 @@ IFS=' ' read -ra CONTRASTS <<< "$CONTRASTS"
 
 RESAMPLE_DIR="${OUTPUT_DIR}/resampled"
 
+# a rerun starts from an empty folder, so no earlier result or resampled file is reused
+if [ -n "$(ls -A "$OUTPUT_DIR" 2>/dev/null)" ]; then
+    echo "[ERROR] ${OUTPUT_DIR} already holds results. Move them out of the output tree, then run this task again."; exit 1
+fi
+
 mkdir -p "$OUTPUT_DIR"
 mkdir -p "$RESAMPLE_DIR"
 
@@ -62,12 +67,10 @@ for sub in "${ALL_IDS[@]}"; do
         continue
     fi
 
-    if [ ! -f "${resamp_file}.HEAD" ]; then
-        echo "  resampling: ${PREFIX}${sub} ..."
-        3dresample -master "$MASTER_FILE" -prefix "$resamp_file" -inset "$orig_file" >/dev/null 2>&1
-    fi
+    echo "  resampling: ${PREFIX}${sub} ..."
+    3dresample -master "$MASTER_FILE" -prefix "$resamp_file" -inset "$orig_file" >/dev/null 2>&1
 
-    if [ -f "${orig_mask}.HEAD" ] && [ ! -f "${resamp_mask}.HEAD" ]; then
+    if [ -f "${orig_mask}.HEAD" ]; then
         3dresample -master "$MASTER_FILE" -rmode NN -prefix "$resamp_mask" -inset "$orig_mask" >/dev/null 2>&1
     fi
 done
@@ -76,9 +79,7 @@ echo "resampling done"
 # ------------------------------- Build the group mask --------------------------------
 # intersection of the resampled subject masks; restricts 3dttest++ (including its Clustsim)
 GROUP_MASK="${OUTPUT_DIR}/group_mask+tlrc"
-if [ ! -f "${GROUP_MASK}.HEAD" ]; then
-    3dmask_tool -input "${RESAMPLE_DIR}"/full_mask.*+tlrc.HEAD -frac "${MASK_FRAC}" -prefix "$GROUP_MASK" >/dev/null 2>&1
-fi
+3dmask_tool -input "${RESAMPLE_DIR}"/full_mask.*+tlrc.HEAD -frac "${MASK_FRAC}" -prefix "$GROUP_MASK" >/dev/null 2>&1
 
 mask_opt=""
 if [ -f "${GROUP_MASK}.HEAD" ]; then
@@ -94,11 +95,6 @@ fi
 for contrast in "${CONTRASTS[@]}"; do
     out_prefix="Stats_GroupA_vs_GroupB_${contrast}"
     echo "processing: ${contrast}"
-
-    if [ -f "${OUTPUT_DIR}/${out_prefix}+tlrc.HEAD" ]; then
-        echo "  [skip]"
-        continue
-    fi
 
     # "label dataset[coef]" pairs per group (label selector, no 3dinfo needed)
     setA_args=()

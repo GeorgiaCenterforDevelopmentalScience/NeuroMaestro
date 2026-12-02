@@ -65,3 +65,40 @@ def test_ica_postprocess_reads_the_preprocess_output_from_input_dir(tmp_path, ki
                        capture_output=True, text=True, env=env)
     assert r.returncode == 0, r.stdout + r.stderr
     assert (output_dir / subj / "ses-01" / f"ica_{kind}_output" / f"{subj}_preproc.nii.gz").is_file()
+
+
+_AFNI_GROUP_SCRIPTS = ["ds027/emomatching_postprocess.sh", "ds027/stopsignal_postprocess.sh",
+                       "ds027/workingmemory_postprocess.sh"] + [
+    f"{bundle}/afni_{task}_postprocessing.sh" for bundle in ("branch", "template", "test")
+    for task in ("cards", "kidvid")]
+
+
+def _run_group_script(rel, tmp_path, output_dir):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "INPUT_DIR": str(tmp_path / "input"),
+           "OUTPUT_DIR": str(output_dir), "PREFIX": "sub-", "SESSION": "01",
+           "SUBJECTS": "001 002", "MASTER_ID": "001"}
+    return subprocess.run(["bash", str(_SCRIPTS / rel)], capture_output=True, text=True, env=env, timeout=60)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="runs bash scripts")
+@pytest.mark.parametrize("rel", _AFNI_GROUP_SCRIPTS)
+def test_group_script_stops_when_its_output_folder_holds_earlier_results(tmp_path, rel):
+    output_dir = tmp_path / "group"
+    output_dir.mkdir()
+    (output_dir / "old_result+tlrc.HEAD").write_text("old")
+    r = _run_group_script(rel, tmp_path, output_dir)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "already holds results" in r.stdout
+    assert [p.name for p in output_dir.iterdir()] == ["old_result+tlrc.HEAD"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="runs bash scripts")
+@pytest.mark.parametrize("rel", _AFNI_GROUP_SCRIPTS)
+def test_group_script_starts_in_an_empty_output_folder(tmp_path, rel):
+    output_dir = tmp_path / "group"
+    output_dir.mkdir()
+    r = _run_group_script(rel, tmp_path, output_dir)
+    assert "already holds results" not in r.stdout, r.stdout
+    assert (output_dir / "resampled").is_dir()

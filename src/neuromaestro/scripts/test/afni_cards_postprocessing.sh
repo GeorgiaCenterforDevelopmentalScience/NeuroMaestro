@@ -28,6 +28,11 @@ RESAMPLE_DIR="${OUTPUT_DIR}/resampled"
 GROUP_MASK="${OUTPUT_DIR}/group_mask+tlrc"
 TABLE_FILE="${OUTPUT_DIR}/lme_datatable.txt"
 
+# a rerun starts from an empty folder, so no earlier result or resampled file is reused
+if [ -n "$(ls -A "$OUTPUT_DIR" 2>/dev/null)" ]; then
+    echo "[ERROR] ${OUTPUT_DIR} already holds results. Move them out of the output tree, then run this task again."; exit 1
+fi
+
 mkdir -p "$OUTPUT_DIR"
 mkdir -p "$RESAMPLE_DIR"
 
@@ -36,12 +41,6 @@ mkdir -p "$RESAMPLE_DIR"
 export AFNI_COMPRESSOR=NONE
 # 3dFWHMx / 3dClustSim parallelize via OpenMP, not a -jobs flag
 export OMP_NUM_THREADS="$JOBS"
-
-# skip if the group result already exists
-if [ -f "${OUTPUT_DIR}/cards_group_LMEr+tlrc.HEAD" ]; then
-    echo "[skip] cards_group_LMEr already exists"
-    exit 0
-fi
 
 # ---------------------------- Resample to common grid --------------------------------
 # 3dLMEr requires all inputs on the same grid; align each subject's stats and brain mask
@@ -60,11 +59,9 @@ for sub in "${SUB_IDS[@]}"; do
         echo "  [missing source, skipping]: ${subj}"
         continue
     fi
-    if [ ! -f "${resamp_stats}.HEAD" ]; then
-        echo "  resampling: ${subj} ..."
-        3dresample -master "$MASTER_FILE" -prefix "$resamp_stats" -inset "$orig_stats" >/dev/null 2>&1
-    fi
-    if [ -f "${orig_mask}.HEAD" ] && [ ! -f "${resamp_mask}.HEAD" ]; then
+    echo "  resampling: ${subj} ..."
+    3dresample -master "$MASTER_FILE" -prefix "$resamp_stats" -inset "$orig_stats" >/dev/null 2>&1
+    if [ -f "${orig_mask}.HEAD" ]; then
         3dresample -master "$MASTER_FILE" -rmode NN -prefix "$resamp_mask" -inset "$orig_mask" >/dev/null 2>&1
     fi
 done
@@ -72,9 +69,7 @@ echo "resampling done"
 
 # ------------------------------- Build the group mask --------------------------------
 # intersection of the resampled subject masks; restricts the LME and the correction step
-if [ ! -f "${GROUP_MASK}.HEAD" ]; then
-    3dmask_tool -input "${RESAMPLE_DIR}"/full_mask.*+tlrc.HEAD -frac "${MASK_FRAC}" -prefix "$GROUP_MASK" >/dev/null 2>&1
-fi
+3dmask_tool -input "${RESAMPLE_DIR}"/full_mask.*+tlrc.HEAD -frac "${MASK_FRAC}" -prefix "$GROUP_MASK" >/dev/null 2>&1
 
 mask_opt=""
 if [ -f "${GROUP_MASK}.HEAD" ]; then
