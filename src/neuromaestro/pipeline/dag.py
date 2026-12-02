@@ -8,7 +8,6 @@ DAG dependency rules:
 """
 
 import os
-import sqlite3
 from typing import List, Optional, Dict, Any, Set
 from dataclasses import dataclass, field
 from collections import deque
@@ -289,7 +288,7 @@ class DAGExecutor:
             return
         try:
             counts = changed_input_counts(db_path, task_name, session, skipped)
-        except sqlite3.Error as e:
+        except Exception as e:
             typer.echo(f"Warning: [resume] {task_name}: could not compare the recorded inputs: {e}", err=True)
             return
         if skipped is None:

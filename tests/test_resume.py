@@ -444,12 +444,17 @@ class TestResumeNamesChangedInputs:
                               completed_map={"rest_preprocess": ["001"]})
         lookup.assert_not_called()
 
-    def test_unreadable_database_warns_and_the_run_goes_on(self, db, capsys):
-        with patch(self.LOOKUP, side_effect=sqlite3.DatabaseError("file is not a database")):
-            _, _, mock_execute, _ = self._run_execute(["rest_preprocess"], {"rest_preprocess": ["001"]}, db_path=db)
+    @pytest.mark.parametrize("error", [sqlite3.DatabaseError("file is not a database"),
+                                       TypeError("'NoneType' object is not subscriptable")])
+    def test_a_failed_comparison_warns_and_the_run_goes_on(self, db, capsys, error):
+        with patch(self.LOOKUP, side_effect=error):
+            _, _, mock_execute, _ = self._run_execute(["rest_preprocess", "rest_post"],
+                                                      {"rest_preprocess": ["001"], "rest_post": ["001"]}, db_path=db)
         assert _submitted(mock_execute, "rest_preprocess") == ["002", "003"]
-        assert ("Warning: [resume] rest_preprocess: could not compare the recorded inputs: file is not a database"
-                ) in capsys.readouterr().err.splitlines()
+        assert _submitted(mock_execute, "rest_post") == ["002", "003"]
+        err = capsys.readouterr().err.splitlines()
+        assert f"Warning: [resume] rest_preprocess: could not compare the recorded inputs: {error}" in err
+        assert f"Warning: [resume] rest_post: could not compare the recorded inputs: {error}" in err
 
 
 class TestChangedInputsFromARealDatabase:
