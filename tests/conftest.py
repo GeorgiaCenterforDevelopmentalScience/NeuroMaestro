@@ -62,7 +62,7 @@ MOCK_CONFIG = {
             "scripts": ["dcm2bids_convert_BIDS.sh"],
             "input_from": "unzip",
             "output_pattern": "{base_output}/BIDS",
-            "input_fingerprint_paths": ["ses-{session}/{prefix}{subject}"],
+            "input_fingerprint": False,
         },
     ],
     "intermed": [

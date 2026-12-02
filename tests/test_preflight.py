@@ -323,6 +323,23 @@ class TestInputFingerprintKeys:
         errors = self._errors(self._project(input_fingerprint_paths=["x"]))
         assert any("project config: input_fingerprint_paths is set per task" in e for e in errors)
 
+    @pytest.mark.parametrize("value", [True, False])
+    def test_switch_takes_true_or_false(self, value):
+        pc = self._project()
+        pc["tasks"]["rest_preprocess"]["input_fingerprint"] = value
+        assert self._errors(pc) == []
+
+    @pytest.mark.parametrize("value", ["off", "false", 0, None])
+    def test_switch_must_be_true_or_false(self, value):
+        pc = self._project()
+        pc["tasks"]["rest_preprocess"]["input_fingerprint"] = value
+        assert any("tasks.rest_preprocess: input_fingerprint must be true or false" in e
+                   for e in self._errors(pc))
+
+    def test_switch_at_the_top_level_is_an_error(self):
+        errors = self._errors(self._project(input_fingerprint=False))
+        assert any("project config: input_fingerprint is set per task" in e for e in errors)
+
     def test_setting_in_the_global_config_is_checked(self):
         gc = copy.deepcopy(MOCK_CONFIG)
         task = next(t for tasks in gc.values() if isinstance(tasks, list)

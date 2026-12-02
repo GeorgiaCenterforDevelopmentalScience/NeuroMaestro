@@ -266,21 +266,19 @@ def test_bundled_mriqc_group_task_records_only_its_group_files(tmp_path, checks_
     assert sorted(os.path.relpath(f, qc).replace(os.sep, "/") for f in files) == ["group_T1w.html", "group_bold.tsv"]
 
 
-def test_bundled_prep_tasks_record_the_raw_data_their_scripts_read(tmp_path, real_config):
+def test_bundled_unzip_records_its_archives_and_recon_no_dicoms(tmp_path, real_config):
     from neuromaestro.pipeline.utils.job_db import DEFAULT_INPUT_PATTERNS, collect_files, expand_patterns
-    # dcm2bids reads one subject's DICOMs stored session first, unzip every archive at any depth
-    for script in (_PKG / "scripts").glob("*/dcm2bids_convert_BIDS.sh"):
-        assert 'input_dir="$INPUT_DIR/ses-${SESSION}/${prefix}${subject}"' in script.read_text(encoding="utf-8"), script
+    # unzip reads every archive at any depth
     for script in (_PKG / "scripts").glob("*/unzip_rename.sh"):
         text = script.read_text(encoding="utf-8")
         assert '*.zip' not in text or 'find "$input_dir" -name "*.zip"' in text, script
-    raw = tmp_path / "raw"
-    dicom, archive = raw / "ses-01" / "sub-001" / "IM0001.dcm", raw / "site_a" / "e12345.zip"
-    for path in (dicom, archive):
-        path.parent.mkdir(parents=True)
-        path.write_bytes(b"x")
+    archive = tmp_path / "raw" / "site_a" / "e12345.zip"
+    archive.parent.mkdir(parents=True)
+    archive.write_bytes(b"x")
     tasks = _tasks(real_config)
-    for name, expected in (("recon", dicom), ("unzip", archive)):
-        patterns = expand_patterns([*DEFAULT_INPUT_PATTERNS, *tasks[name].get("input_fingerprint_paths", [])],
-                                   ["001"], "sub-", "01")
-        assert os.path.normpath(expected) in collect_files(str(raw), patterns)[0], name
+    patterns = expand_patterns([*DEFAULT_INPUT_PATTERNS, *tasks["unzip"]["input_fingerprint_paths"]],
+                               ["001"], "sub-", "01")
+    assert os.path.normpath(archive) in collect_files(str(tmp_path / "raw"), patterns)[0]
+    # a subject's DICOMs can be too many files to record, and the BIDS data recon writes are recorded downstream
+    assert tasks["recon"]["input_fingerprint"] is False
+    assert "input_fingerprint_paths" not in tasks["recon"]

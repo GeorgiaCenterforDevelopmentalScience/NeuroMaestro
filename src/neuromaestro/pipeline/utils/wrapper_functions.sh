@@ -309,6 +309,9 @@ execute_script_with_logging() {
     # A group job reads every subject it was given, an array task only its own
     local fingerprint_subjects="$subject"
     [ -z "$ARRAY_INDEX" ] && fingerprint_subjects="${SUBJECTS:-$subject}"
+    # without --input-dir log_start records no inputs
+    local fingerprint_dir="$INPUT_DIR"
+    [ "${INPUT_FINGERPRINT:-}" = "off" ] && fingerprint_dir=""
 
     # Log start to JSON, then the fingerprint of the input files.
     python3 "$SCRIPT_DIR/utils/job_db.py" log_start \
@@ -318,7 +321,7 @@ execute_script_with_logging() {
         --node-list "$SLURM_JOB_NODELIST" \
         --session "${SESSION:-}" \
         ${EXECUTION_ID:+--execution-id "$EXECUTION_ID"} \
-        --input-dir "$INPUT_DIR" \
+        ${fingerprint_dir:+--input-dir "$fingerprint_dir"} \
         --prefix "${PREFIX:-}" \
         --subjects "$fingerprint_subjects" \
         ${INPUT_FINGERPRINT_PATHS:+--fingerprint-paths "$INPUT_FINGERPRINT_PATHS"} \

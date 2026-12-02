@@ -32,7 +32,7 @@ WRAPPER_ENV_NAMES = {
     "INPUT_DIR", "OUTPUT_DIR", "WORK_DIR",
     "LOG_DIR", "SUB_LOG_DIR", "LOG_PATH",
     "DB_PATH", "TASK_NAME", "SCRIPT_DIR", "EXECUTION_ID", "ENV_FILE",
-    "INPUT_FINGERPRINT_PATHS", "OUTPUT_FINGERPRINT_SCOPE", "CONTAINER_PATH",
+    "INPUT_FINGERPRINT", "INPUT_FINGERPRINT_PATHS", "OUTPUT_FINGERPRINT_SCOPE", "CONTAINER_PATH",
 }
 
 
@@ -798,7 +798,7 @@ def create_wrapper_script(
     task_params_str = ""
     if task_config:
         excluded_keys = {'name', 'environ', 'input_from', 'scripts', 'profile', 'array', 'output_pattern',
-                         'input_fingerprint_paths'}
+                         'input_fingerprint', 'input_fingerprint_paths'}
         task_params = []
         for key, value in task_config.items():
             if key in excluded_keys:
@@ -834,7 +834,9 @@ def create_wrapper_script(
         _export_line("TASK_NAME", task_name),
         _export_line("SCRIPT_DIR", pipeline_root),
     ]
-    if fingerprint_paths:
+    if (task_config or {}).get("input_fingerprint") is False:
+        basic_paths.append(_export_line("INPUT_FINGERPRINT", "off"))
+    elif fingerprint_paths:
         # expanded on the compute node, where the job's variables are set
         basic_paths.append(_export_line("INPUT_FINGERPRINT_PATHS", json.dumps(fingerprint_paths)))
     if output_scope is not None:

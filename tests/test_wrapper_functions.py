@@ -261,6 +261,11 @@ class TestFingerprintArguments:
     def test_no_extra_paths_option_without_extra_paths(self, tmp_path):
         assert "--fingerprint-paths" not in self._start_args(tmp_path, INPUT_DIR="/data/bids")
 
+    def test_switched_off_task_passes_no_input_dir(self, tmp_path):
+        args = self._start_args(tmp_path, INPUT_DIR="/data/bids", INPUT_FINGERPRINT="off")
+        assert "--input-dir" not in args
+        assert "rest" in args
+
 
 class TestOutputFingerprintArguments:
 

@@ -82,13 +82,17 @@ class PreflightChecker:
     def _all_global_task_names(self) -> set:
         return {task["name"] for task in self._all_global_tasks()}
 
-    def _check_fingerprint_keys(self, where: str, entry: Dict[str, Any], paths_allowed: bool = True) -> None:
-        if "input_fingerprint_paths" not in entry:
+    def _check_fingerprint_keys(self, where: str, entry: Dict[str, Any], in_task: bool = True) -> None:
+        for key in ("input_fingerprint", "input_fingerprint_paths"):
+            if key in entry and not in_task:
+                self._err("schema", f"{where}: {key} is set per task, under 'tasks'")
+        if not in_task:
             return
-        paths = entry["input_fingerprint_paths"]
-        if not paths_allowed:
-            self._err("schema", f"{where}: input_fingerprint_paths is set per task, under 'tasks'")
-        elif not isinstance(paths, list) or not all(isinstance(p, str) and p.strip() for p in paths):
+        # YAML reads a bare off or no as false
+        if "input_fingerprint" in entry and not isinstance(entry["input_fingerprint"], bool):
+            self._err("schema", f"{where}: input_fingerprint must be true or false")
+        paths = entry.get("input_fingerprint_paths", [])
+        if not isinstance(paths, list) or not all(isinstance(p, str) and p.strip() for p in paths):
             self._err("schema", f"{where}: input_fingerprint_paths must be a list of paths")
 
     # Schema/reference validation
@@ -115,7 +119,7 @@ class PreflightChecker:
         # global task names
         global_task_names = self._all_global_task_names()
 
-        self._check_fingerprint_keys("project config", pc, paths_allowed=False)
+        self._check_fingerprint_keys("project config", pc, in_task=False)
 
         # Checked over every registered task, not only those the project config
         # overrides: a task is submittable without a project entry, and profile

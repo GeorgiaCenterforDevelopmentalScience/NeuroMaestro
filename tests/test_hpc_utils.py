@@ -1359,6 +1359,24 @@ class TestInputFingerprintExport:
             )
         return sections
 
+    def test_switched_off_task_exports_off_and_no_paths(self, tmp_path, scripts_dir):
+        sections = self._sections(tmp_path, scripts_dir,
+                                  task_extra={"input_fingerprint": False, "input_fingerprint_paths": ["x"]})
+        assert "export INPUT_FINGERPRINT='off'" in sections["basic_paths"]
+        assert "INPUT_FINGERPRINT_PATHS" not in sections["basic_paths"]
+        assert "INPUT_FINGERPRINT" not in sections["task_params"]
+
+    @pytest.mark.parametrize("task_extra", [{}, {"input_fingerprint": True}])
+    def test_switched_on_task_exports_no_switch(self, tmp_path, scripts_dir, task_extra):
+        sections = self._sections(tmp_path, scripts_dir, task_extra=task_extra)
+        assert "INPUT_FINGERPRINT=" not in sections["basic_paths"]
+        assert "INPUT_FINGERPRINT" not in sections["task_params"]
+
+    def test_config_key_cannot_shadow_the_switch(self, tmp_path, scripts_dir):
+        envir = {**MOCK_PROJECT_CONFIG["envir_dir"], "input_fingerprint": "/x"}
+        with pytest.raises(ValueError, match=r"\$INPUT_FINGERPRINT\b"):
+            self._sections(tmp_path, scripts_dir, project_extra={"envir_dir": envir})
+
     def test_extra_paths_are_exported_unexpanded(self, tmp_path, scripts_dir):
         sections = self._sections(tmp_path, scripts_dir,
                                   task_extra={"input_fingerprint_paths": ["$STIMULUS_DIR/{prefix}{subject}"]})
