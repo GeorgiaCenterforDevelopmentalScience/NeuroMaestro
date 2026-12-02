@@ -100,8 +100,7 @@ def _parse_comma_list(values):
 
 def _prepare_directories(input_dir: str, output_dir: str, work_dir: str, project: str):
     """Absolute input, output and work directories, the last two under the project, plus the work directory as given."""
-    # Resolve once here: the wrapper re-reads these on a compute node whose
-    # working directory need not match the submit host's.
+    # absolute: the wrapper re-reads them on a compute node with another working directory
     input_dir = os.path.abspath(input_dir)
     output_dir = os.path.abspath(output_dir)
     work_dir = os.path.abspath(work_dir)
