@@ -14,17 +14,6 @@
 
 # ---------------------------------- Setup ---------------------------------------------
 
-echo "Input directory: $INPUT_DIR"
-echo "Output directory: $OUTPUT_DIR"
-echo "Prefix: $PREFIX"
-echo "Session: $SESSION"
-echo "Contrasts: $CONTRASTS"
-echo "Master subject: $MASTER_ID"
-echo "Clustsim: $CLUSTSIM"
-echo "Pthr: $PTHR"
-echo "Athr: $ATHR"
-echo "NN: $NN"
-
 # Group membership (edit per project)
 GroupA_IDS=(
     027 028
