@@ -14,14 +14,27 @@
 
 # ---------------------------------- Setup ---------------------------------------------
 
-# Group membership by education_category: GroupA=academic, GroupB=applied (first-30 cohort)
-GroupA_IDS=(
-    0001 0002 0004 0005 0006 0008 0009 0010 0015 0019 0023 0024 0027 0028 0029 0030
-)
+# Group membership: each submitted subject's GROUP_COLUMN value in PARTICIPANTS_FILE
+IFS=' ' read -ra subjects <<< "$SUBJECTS"
+column=$(head -n 1 "$PARTICIPANTS_FILE" 2>/dev/null | tr '\t' '\n' | grep -nxF "$GROUP_COLUMN" | cut -d: -f1)
+if [ -z "$column" ]; then
+    echo "[ERROR] cannot read column '${GROUP_COLUMN}' from ${PARTICIPANTS_FILE}"; exit 1
+fi
 
-GroupB_IDS=(
-    0003 0007 0011 0012 0013 0014 0016 0017 0018 0020 0021 0022 0025 0026
-)
+GroupA_IDS=()
+GroupB_IDS=()
+for sub in "${subjects[@]}"; do
+    group=$(awk -F'\t' -v id="${PREFIX}${sub}" -v col="$column" '$1 == id {print $col}' "$PARTICIPANTS_FILE")
+    if [ "$group" = "$GROUP_A" ]; then
+        GroupA_IDS+=("$sub")
+    elif [ "$group" = "$GROUP_B" ]; then
+        GroupB_IDS+=("$sub")
+    else
+        echo "  [in neither group, skipping]: ${PREFIX}${sub} (${GROUP_COLUMN}: ${group:-not listed})"
+    fi
+done
+echo "GroupA (${GROUP_A}): ${GroupA_IDS[*]}"
+echo "GroupB (${GROUP_B}): ${GroupB_IDS[*]}"
 
 # split the space-joined env string back into an array
 IFS=' ' read -ra contrasts <<< "$CONTRASTS"

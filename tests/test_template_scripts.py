@@ -73,12 +73,17 @@ _AFNI_GROUP_SCRIPTS = ["ds027/emomatching_postprocess.sh", "ds027/stopsignal_pos
     for task in ("cards", "kidvid")]
 
 
-def _run_group_script(rel, tmp_path, output_dir):
+def _run_group_script(rel, tmp_path, output_dir, **overrides):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
+    participants = tmp_path / "participants.tsv"
+    participants.write_text("participant_id\tage\teducation_category\n"
+                            "sub-001\t25\tacademic\nsub-002\t23\tapplied\nsub-003\t24\tn/a\n")
     env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "INPUT_DIR": str(tmp_path / "input"),
            "OUTPUT_DIR": str(output_dir), "PREFIX": "sub-", "SESSION": "01",
-           "SUBJECTS": "001 002", "MASTER_ID": "001"}
+           "SUBJECTS": "001 002", "MASTER_ID": "001", "PARTICIPANTS_FILE": str(participants),
+           "GROUP_COLUMN": "education_category", "GROUP_A": "academic", "GROUP_B": "applied",
+           **overrides}
     return subprocess.run(["bash", str(_SCRIPTS / rel)], capture_output=True, text=True, env=env, timeout=60)
 
 
@@ -102,3 +107,28 @@ def test_group_script_starts_in_an_empty_output_folder(tmp_path, rel):
     r = _run_group_script(rel, tmp_path, output_dir)
     assert "already holds results" not in r.stdout, r.stdout
     assert (output_dir / "resampled").is_dir()
+
+
+_DS027_TTEST_SCRIPTS = ["ds027/stopsignal_postprocess.sh", "ds027/workingmemory_postprocess.sh"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="runs bash scripts")
+@pytest.mark.parametrize("rel", _DS027_TTEST_SCRIPTS)
+def test_ds027_ttest_splits_the_submitted_subjects_by_the_participants_column(tmp_path, rel):
+    r = _run_group_script(rel, tmp_path, tmp_path / "group", SUBJECTS="002 001 003 004")
+    assert "GroupA (academic): 001\n" in r.stdout, r.stdout
+    assert "GroupB (applied): 002\n" in r.stdout
+    assert "[in neither group, skipping]: sub-003 (education_category: n/a)" in r.stdout
+    assert "[in neither group, skipping]: sub-004 (education_category: not listed)" in r.stdout
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="runs bash scripts")
+@pytest.mark.parametrize("rel", _DS027_TTEST_SCRIPTS)
+@pytest.mark.parametrize("override", [{"GROUP_COLUMN": "education"}, {"PARTICIPANTS_FILE": "/no/such/file.tsv"}])
+def test_ds027_ttest_stops_when_it_cannot_read_the_group_column(tmp_path, rel, override):
+    output_dir = tmp_path / "group"
+    output_dir.mkdir()
+    r = _run_group_script(rel, tmp_path, output_dir, **override)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "[ERROR] cannot read column" in r.stdout
+    assert not any(output_dir.iterdir())

@@ -93,6 +93,7 @@ neuromaestro init /path/to/ds027_study
 | `envir_dir.template_dir` | a site path | Directory holding the AFNI template named by `TEMPLATE` |
 | `envir_dir.freesurfer_dir` | a site path | Directory containing `license.txt` |
 | `envir_dir.stimulus_dir` | a site path | Timing files generated in Step 3 |
+| `envir_dir.participants_file` | a site path | `$BIDS_DIR/participants.tsv` from Step 1. The `stopsignal` and `workingmemory` group comparisons split the submitted participants by its `education_category` column, `academic` against `applied`, and skip anyone in neither |
 | `envir_dir.stage_dir` | `/tmp` | A disk local to each compute node, where the container images are copied before a job runs. `/tmp` works on most clusters. Delete the line to run the images from `container_dir` directly. See [Staging container images](../configuration/project-config.md#stage-dir) |
 | `global_python` | a site path | The second line activates the Python environment used for job logging on the compute nodes. Point it at a Python 3.11 or newer environment with `typer`, such as the one NeuroMaestro is installed in. See [`global_python`](../configuration/project-config.md#global-python) |
 

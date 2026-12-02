@@ -25,6 +25,7 @@
 - Running `neuromaestro init` again keeps and lists the existing files that differ from the bundled ones, unless `--force` is given.
 - The shipped project configs and the ones `generate-config` writes no longer list folders that none of their scripts read, such as `virtual_envir` and `atlas_dir`.
 - The bundled AFNI task scripts no longer turn off `afni_proc.py`'s check of the stimulus timing files, so a missing or malformed timing file is reported before processing starts.
+- The ds027 group comparisons take their two groups from `participants.tsv` instead of a fixed list, so they work for any set of submitted participants.
 
 ### Fixed
 - The ICA tasks of the template pipeline now find the anatomy and their preprocessing results. Their preprocessing output moves to `AFNI_derivatives`, next to the other AFNI tasks.

@@ -12,6 +12,7 @@ envir_dir:
   template_dir: "/work/cglab/resources/atlases"
   freesurfer_dir: "/work/cglab/containers/.licenses/freesurfer"
   stimulus_dir: "/scratch/qy49547/open_dataset/time_stimulus"
+  participants_file: "/scratch/qy49547/open_dataset/test/ds027/BIDS/participants.tsv"
   stage_dir: "/tmp"
 
 # Global Python Environment
@@ -97,6 +98,10 @@ tasks:
   stopsignal_postprocess:
     environ: ["afni_24.3.06"]
     contrasts: ["go", "succesful_stop", "unsuccesful_stop"]
+    group_column: "education_category"
+    group_a: "academic"
+    group_b: "applied"
+    input_fingerprint_paths: ["$PARTICIPANTS_FILE"]
     clustsim: "8"
     master_id: "0008"
     mask_frac: "1.0"
@@ -115,6 +120,10 @@ tasks:
   workingmemory_postprocess:
     environ: ["afni_24.3.06"]
     contrasts: ["change", "nochange", "passive"]
+    group_column: "education_category"
+    group_a: "academic"
+    group_b: "applied"
+    input_fingerprint_paths: ["$PARTICIPANTS_FILE"]
     clustsim: "8"
     master_id: "0008"
     mask_frac: "1.0"
