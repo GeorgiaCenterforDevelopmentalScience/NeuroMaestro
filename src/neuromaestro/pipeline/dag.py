@@ -204,54 +204,15 @@ class DAGExecutor:
                 if dep_name in all_job_ids:
                     wait_jobs.extend(all_job_ids[dep_name])
             
-            all_subjects = context.get('subjects', [])
-
-            # Resume: filter already-completed subjects
+            subjects = context.get('subjects', [])
             if checker and not dry_run:
-                upstream_subjects = set().union(*(rerun_subjects.get(dep, set()) for dep in node.dependencies))
-                upstream_reran = bool(upstream_subjects or node.dependencies & rerun_groups)
-                if checker.is_group(task_name):
-                    # Group task: single job, all-or-nothing on the group result
-                    rows = checker.check_group(task_name)
-                    if rows and all(r["status"] == "PASS" for r in rows):
-                        if not upstream_reran:
-                            typer.echo(f"[resume] {task_name}: group result complete, skipping task.")
-                            self._report_changed_inputs(db_path, task_name, session, None)
-                            all_job_ids[task_name] = []
-                            node.completed = True
-                            continue
-                        typer.echo(f"[resume] {task_name}: group result complete, "
-                                   "rerunning it because an upstream task reruns.")
-                    rerun_groups.add(task_name)
-                    subjects_str = ','.join(all_subjects)
-                else:
-                    own_pending = set(checker.get_pending_subjects(task_name, all_subjects))
-                    pending = [s for s in all_subjects if s in own_pending or s in upstream_subjects]
-                    skipped = [s for s in all_subjects if s not in pending]
-                    inherited = [s for s in pending if s not in own_pending]
-                    if skipped:
-                        typer.echo(
-                            f"[resume] {task_name}: skipping {len(skipped)} completed subject(s): "
-                            f"{', '.join(sorted(skipped))}"
-                        )
-                    if inherited:
-                        typer.echo(
-                            f"[resume] {task_name}: rerunning {len(inherited)} completed subject(s) "
-                            f"that an upstream task reruns: {', '.join(inherited)}"
-                        )
-                    self._report_changed_inputs(db_path, task_name, session, skipped)
-                    if not pending:
-                        typer.echo(f"[resume] {task_name}: all subjects complete, skipping task.")
-                        all_job_ids[task_name] = []
-                        node.completed = True
-                        continue
-                    # a task without a check entry reruns everyone, which tells nothing about its results
-                    rerun_subjects[task_name] = (
-                        (own_pending if checker.has_task(task_name) else set()) | upstream_subjects
-                    )
-                    subjects_str = ','.join(pending)
-            else:
-                subjects_str = ','.join(all_subjects)
+                subjects = self._resume_subjects(task_name, subjects, checker, rerun_subjects, rerun_groups,
+                                                 db_path, session)
+                if subjects is None:
+                    all_job_ids[task_name] = []
+                    node.completed = True
+                    continue
+            subjects_str = ','.join(subjects)
 
             task_env = dict(option_env or {})
 
@@ -282,6 +243,43 @@ class DAGExecutor:
             node.completed = True
         
         return all_job_ids, context
+
+    def _resume_subjects(self, task_name: str, all_subjects: List[str], checker: OutputChecker,
+                         rerun_subjects: Dict[str, Set[str]], rerun_groups: Set[str],
+                         db_path: Optional[str], session: str) -> Optional[List[str]]:
+        """Subjects resume submits for the task, or None to skip it, noting what it reruns for the tasks after it."""
+        dependencies = self.nodes[task_name].dependencies
+        upstream_subjects = set().union(*(rerun_subjects.get(dep, set()) for dep in dependencies))
+        if checker.is_group(task_name):
+            # Group task: single job, all-or-nothing on the group result
+            rows = checker.check_group(task_name)
+            if rows and all(r["status"] == "PASS" for r in rows):
+                if not (upstream_subjects or dependencies & rerun_groups):
+                    typer.echo(f"[resume] {task_name}: group result complete, skipping task.")
+                    self._report_changed_inputs(db_path, task_name, session, None)
+                    return None
+                typer.echo(f"[resume] {task_name}: group result complete, "
+                           "rerunning it because an upstream task reruns.")
+            rerun_groups.add(task_name)
+            return list(all_subjects)
+
+        own_pending = set(checker.get_pending_subjects(task_name, all_subjects))
+        pending = [s for s in all_subjects if s in own_pending or s in upstream_subjects]
+        skipped = [s for s in all_subjects if s not in pending]
+        inherited = [s for s in pending if s not in own_pending]
+        if skipped:
+            typer.echo(f"[resume] {task_name}: skipping {len(skipped)} completed subject(s): "
+                       f"{', '.join(sorted(skipped))}")
+        if inherited:
+            typer.echo(f"[resume] {task_name}: rerunning {len(inherited)} completed subject(s) "
+                       f"that an upstream task reruns: {', '.join(inherited)}")
+        self._report_changed_inputs(db_path, task_name, session, skipped)
+        if not pending:
+            typer.echo(f"[resume] {task_name}: all subjects complete, skipping task.")
+            return None
+        # a task without a check entry reruns everyone, which tells nothing about its results
+        rerun_subjects[task_name] = (own_pending if checker.has_task(task_name) else set()) | upstream_subjects
+        return pending
 
     @staticmethod
     def _report_changed_inputs(db_path: Optional[str], task_name: str, session: str,
