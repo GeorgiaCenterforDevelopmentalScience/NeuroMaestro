@@ -201,30 +201,32 @@ class TestResume:
         entry = {"output_path": "{work_dir}/{prefix}{subject}", "required_files": ["never_written.txt"]}
         checks.write_text(yaml.dump({"unzip": entry, "recon": entry}), encoding="utf-8")
 
-    def test_earlier_logs_are_merged_first_and_this_run_keeps_its_own(self, study):
+    def test_resume_merges_and_archives_nothing(self, study):
         self._write_checks(study)
         study.invoke(*QUICK)
         result = study.invoke(*QUICK, "--resume")
         assert result.exit_code == 0, result.output
-        assert "[resume] Merging job logs into the database to compare recorded inputs:" in result.output.splitlines()
-        with closing(sqlite3.connect(study.root / "work" / "database" / "pipeline_jobs.db")) as conn:
-            assert conn.execute("SELECT COUNT(*) FROM pipeline_executions").fetchone() == (1,)
-        # merged after its start was logged, this run's own log would be archived before its end is written
-        start, end = study.records()
-        assert (start["event"], end["event"], end["status"]) == ("pipeline_start", "pipeline_update", "COMPLETED")
-        assert start["execution_id"] == end["execution_id"]
+        json_dir = study.root / "work" / "database" / "json"
+        assert not (json_dir.parent / "pipeline_jobs.db").exists()
+        assert not (json_dir / "_pipeline" / "archived").exists()
+        assert [r["event"] for r in study.records()] == ["pipeline_start", "pipeline_update"] * 2
 
-    def test_a_dry_run_merges_nothing(self, study):
-        self._write_checks(study)
-        with patch("neuromaestro.pipeline.utils.merge_logs_create_db.merge_once") as merge:
-            result = study.invoke(*QUICK, "--resume", "--dry-run")
+    @pytest.mark.parametrize("checks, extra, named", [(True, (), True), (True, ("--dry-run",), False),
+                                                      (False, (), False)])
+    def test_unmerged_job_logs_of_the_run_s_tasks_are_counted(self, study, checks, extra, named):
+        if checks:
+            self._write_checks(study)
+        work = study.root / "work"
+        json_dir = work / "database" / "json"
+        for path in ("unzip/a.jsonl", "recon/b.jsonl", "recon/archived/c.jsonl", "volume/d.jsonl"):
+            (json_dir / path).parent.mkdir(parents=True, exist_ok=True)
+            (json_dir / path).write_text("{}\n", encoding="utf-8")
+        result = study.invoke(*QUICK, "--resume", *extra)
         assert result.exit_code == 0, result.output
-        merge.assert_not_called()
-
-    def test_resume_without_a_checks_config_merges_nothing(self, study):
-        with patch("neuromaestro.pipeline.utils.merge_logs_create_db.merge_once") as merge:
-            study.invoke(*QUICK, "--resume")
-        merge.assert_not_called()
+        hint = ("[resume] 2 job log(s) of these tasks are not merged into the database yet, so changed inputs are "
+                "compared with the jobs merged so far. To include the finished ones, first run: "
+                f"neuromaestro merge-logs {work} --db-path {work}/database/pipeline_jobs.db")
+        assert (hint in result.output.splitlines()) is named
 
     def test_without_resume_no_checks_config_is_looked_up(self, study):
         with patch.object(DAGExecutor, "execute", return_value=({}, {})) as execute, \

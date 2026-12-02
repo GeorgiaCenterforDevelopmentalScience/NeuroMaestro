@@ -209,6 +209,16 @@ def _resume_checks_config(project: str) -> Optional[str]:
     return checks_config_path
 
 
+def _report_unmerged_job_logs(db_path: str, tasks: List[str], merge_work_dir: str) -> None:
+    """Say how many job logs of the tasks the changed-input comparison cannot see yet, since resume does not merge."""
+    json_dir = Path(db_path).parent / "json"
+    unmerged = sum(len(list((json_dir / task).glob("*.jsonl"))) for task in tasks)
+    if unmerged:
+        typer.echo(f"[resume] {unmerged} job log(s) of these tasks are not merged into the database yet, so changed "
+                   "inputs are compared with the jobs merged so far. To include the finished ones, first run: "
+                   f"neuromaestro merge-logs {merge_work_dir} --db-path {db_path}")
+
+
 def _print_summary(all_job_ids: dict, dry_run: bool) -> int:
     typer.echo(f"\n=== Summary ===")
     total_jobs = sum(len(job_list) for job_list in all_job_ids.values())
@@ -326,10 +336,7 @@ def run(
 
         checks_config_path = _resume_checks_config(project) if resume else None
         if checks_config_path and not dry_run:
-            # before this run's execution log exists, which the merge would archive
-            from .utils.merge_logs_create_db import merge_once
-            typer.echo("[resume] Merging job logs into the database to compare recorded inputs:")
-            merge_once(original_work_dir or work_dir, db_path)
+            _report_unmerged_job_logs(db_path, requested_tasks, original_work_dir or work_dir)
 
         # Log execution start
         execution_id = log_pipeline_execution(
