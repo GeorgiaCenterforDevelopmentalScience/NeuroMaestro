@@ -13,6 +13,7 @@
 - `check-changes` lists changed output files as well.
 - `check-changes` compares small files by content, so a copy or restore that left them unchanged is not listed.
 - `--resume` names the skipped subjects whose input files changed since their last successful run.
+- `--resume` names the skipped subjects of a later step that an earlier step of the same run reruns.
 
 ### Changed
 - Python 3.11 or newer is required, since Python 3.10 is no longer maintained.
@@ -25,7 +26,6 @@
 ### Fixed
 - The ICA tasks of the template pipeline now find the anatomy and their preprocessing results. Their preprocessing output moves to `AFNI_derivatives`, next to the other AFNI tasks.
 - `check-outputs` checks the MRIQC group report once per run in every bundled setup, not once per subject.
-- `--resume` also reruns the later steps of a run for the subjects an earlier step reruns, finished group steps included.
 
 ---
 ## [1.0.0] – 2026-10-24

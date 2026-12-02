@@ -264,7 +264,7 @@ For each subject in the full subject list:
   5. Any check FAILS → subject is PENDING → included in array job
 ```
 
-The submitted `--array` range covers the pending subjects plus the subjects an upstream task of the same run submits because its own checks failed. Tasks run in DAG order, so this carries through every task in between. A group task is submitted when its group check fails or when any upstream task in the run submits jobs. A task without a checks entry submits every subject without passing them on.
+The submitted `--array` range covers only pending subjects. Completed subjects are never resubmitted. Each task notes the subjects it submits because its checks failed (every subject for a group task). A task that skips some of the subjects noted by a task it depends on directly names them in a `[resume]` line, and a skipped group task names every subject so noted. A task without a checks entry notes nothing, since it submits every subject for want of checks.
 
 Before the run's own execution record is written, `merge_once` merges the job logs, as `merge-logs` does, so the next step sees the latest jobs. For the subjects a task skips (or a skipped group task), `change_checker.changed_input_counts` takes the latest successful job per subject and session, compares its recorded input files with the disk as `check-changes` does, and counts modified and missing files, leaving out metadata-only changes and added files. Subjects with a count are named in a `[resume]` line and stay skipped. A database without fingerprint tables gives no line. A failed comparison gives a warning, and the run goes on.
 

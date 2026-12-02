@@ -7,7 +7,7 @@ Tests for DAGExecutor.execute() resume mode (dag.py):
   - task with no checks config still runs normally
   - DAG dependency order preserved under resume
     (rest_post waits for rest_preprocess even when recon is skipped)
-  - subjects rerun upstream are rerun downstream, and a complete group task after them reruns
+  - completed subjects an upstream task reruns stay skipped downstream and are named
   - skipped subjects whose recorded inputs changed are named
 """
 
@@ -290,85 +290,92 @@ def _submitted_tasks(mock_execute):
     return [c[0][0].name for c in mock_execute.call_args_list]
 
 
-class TestResumeRerunsDownstream:
-    """What resume reruns in a task is rerun in the tasks after it, whose results were built from it."""
+def _named_by_upstream(task, subjects):
+    return (f"[resume] {task}: an upstream task reruns {len(subjects)} of the skipped subject(s): "
+            f"{', '.join(subjects)}. Their results here may be built from the outputs it replaces. "
+            "To rerun them, run this task for them without --resume once those jobs finish.")
+
+
+class TestResumeNamesWhatUpstreamReruns:
+    """Resume only leaves work out: completed subjects an upstream task reruns stay skipped and are named."""
 
     SUBJECTS = ["001", "002", "003"]
     _run_execute = TestDAGExecutorResume._run_execute
 
-    def test_subject_rerun_upstream_is_rerun_downstream(self, capsys):
-        _, _, mock_execute, _ = self._run_execute(
-            ["rest_preprocess", "rest_post"],
-            completed_map={"rest_preprocess": ["001", "003"], "rest_post": self.SUBJECTS},
-        )
-        assert _submitted(mock_execute, "rest_post") == ["002"]
-        lines = capsys.readouterr().out.splitlines()
-        assert "[resume] rest_post: skipping 2 completed subject(s): 001, 003" in lines
-        assert "[resume] rest_post: rerunning 1 completed subject(s) that an upstream task reruns: 002" in lines
+    def _lines(self, capsys, **kwargs):
+        _, all_job_ids, mock_execute, _ = self._run_execute(**kwargs)
+        return mock_execute, all_job_ids, capsys.readouterr().out.splitlines()
 
-    def test_downstream_keeps_its_own_pending_subjects_in_order(self, capsys):
-        _, _, mock_execute, _ = self._run_execute(
-            ["rest_preprocess", "rest_post"],
-            completed_map={"rest_preprocess": ["002", "003"], "rest_post": ["001", "002"]},
-        )
-        assert _submitted(mock_execute, "rest_post") == ["001", "003"]
-        assert "[resume] rest_post: rerunning 1 completed subject(s) that an upstream task reruns: 001" \
-            in capsys.readouterr().out.splitlines()
+    def test_a_subject_rerun_upstream_stays_skipped_downstream_and_is_named(self, capsys):
+        mock_execute, all_job_ids, lines = self._lines(
+            capsys, requested_tasks=["rest_preprocess", "rest_post"],
+            completed_map={"rest_preprocess": ["001", "003"], "rest_post": self.SUBJECTS})
+        assert _submitted_tasks(mock_execute) == ["rest_preprocess"]
+        assert all_job_ids["rest_post"] == []
+        assert "[resume] rest_post: skipping 3 completed subject(s): 001, 002, 003" in lines
+        assert _named_by_upstream("rest_post", ["002"]) in lines
 
-    def test_rerun_carries_through_a_task_in_between(self):
+    def test_downstream_submits_only_its_own_pending_subjects(self, capsys):
+        mock_execute, _, lines = self._lines(
+            capsys, requested_tasks=["rest_preprocess", "rest_post"],
+            completed_map={"rest_preprocess": ["001"], "rest_post": ["001", "002"]})
+        assert _submitted(mock_execute, "rest_post") == ["003"]
+        # 003 is submitted anyway, so only the skipped 002 is named
+        assert _named_by_upstream("rest_post", ["002"]) in lines
+
+    def test_only_a_direct_upstream_task_is_named(self, capsys):
         executor, _, mock_execute, _ = self._run_execute(
             ["volume", "cards_preprocess", "cards_postprocess"],
-            completed_map={"volume": ["001", "003"], "cards_preprocess": self.SUBJECTS,
+            completed_map={"volume": ["001", "003"], "cards_preprocess": ["002", "003"],
                            "cards_postprocess": self.SUBJECTS},
         )
-        # the staged post task waits only on its prep task, so 002 can reach it only through cards_preprocess
+        lines = capsys.readouterr().out.splitlines()
         assert executor.nodes["cards_postprocess"].dependencies == {"cards_preprocess"}
-        assert _submitted(mock_execute, "cards_preprocess") == ["002"]
-        assert _submitted(mock_execute, "cards_postprocess") == ["002"]
+        assert _submitted_tasks(mock_execute) == ["volume", "cards_preprocess"]
+        assert _named_by_upstream("cards_preprocess", ["002"]) in lines
+        # cards_preprocess skips 002, so only its own rerun of 001 replaces what cards_postprocess was built from
+        assert _named_by_upstream("cards_postprocess", ["001"]) in lines
 
-    def test_nothing_rerun_upstream_leaves_downstream_skipped(self):
-        _, all_job_ids, mock_execute, _ = self._run_execute(
-            ["rest_preprocess", "rest_post"],
-            completed_map={"rest_preprocess": self.SUBJECTS, "rest_post": self.SUBJECTS},
-        )
+    @pytest.mark.parametrize("group_tasks", [(), ("rest_post",)])
+    def test_nothing_rerun_upstream_names_nothing(self, capsys, group_tasks):
+        mock_execute, all_job_ids, lines = self._lines(
+            capsys, requested_tasks=["rest_preprocess", "rest_post"],
+            completed_map={"rest_preprocess": self.SUBJECTS, "rest_post": self.SUBJECTS}, group_tasks=group_tasks)
         mock_execute.assert_not_called()
         assert all_job_ids == {"rest_preprocess": [], "rest_post": []}
+        assert not any("an upstream task" in line for line in lines)
 
-    def test_task_without_a_check_entry_passes_nothing_on(self):
-        _, _, mock_execute, _ = self._run_execute(
-            ["rest_preprocess", "rest_post"],
-            completed_map={"rest_post": self.SUBJECTS},
-            unchecked={"rest_preprocess"},
-        )
+    def test_a_task_without_a_check_entry_names_nothing_downstream(self, capsys):
+        mock_execute, _, lines = self._lines(
+            capsys, requested_tasks=["rest_preprocess", "rest_post"],
+            completed_map={"rest_post": self.SUBJECTS}, unchecked={"rest_preprocess"})
         assert _submitted_tasks(mock_execute) == ["rest_preprocess"]
+        assert not any("an upstream task" in line for line in lines)
 
-    def test_upstream_rerun_reruns_a_complete_group_task(self, capsys):
-        _, _, mock_execute, _ = self._run_execute(
-            ["rest_preprocess", "rest_post"],
-            completed_map={"rest_preprocess": ["001", "003"]},
-            group_tasks={"rest_post"},
-        )
-        assert _submitted(mock_execute, "rest_post") == self.SUBJECTS
-        assert "[resume] rest_post: group result complete, rerunning it because an upstream task reruns." \
-            in capsys.readouterr().out.splitlines()
-
-    def test_group_rerun_reruns_a_complete_group_task_after_it(self):
-        _, _, mock_execute, _ = self._run_execute(
-            ["rest_preprocess", "rest_post"],
-            completed_map={},
-            group_tasks={"rest_preprocess", "rest_post"},
-            group_fails={"rest_preprocess"},
-        )
-        assert _submitted_tasks(mock_execute) == ["rest_preprocess", "rest_post"]
-
-    def test_group_rerun_names_no_subjects_for_a_per_subject_task_after_it(self):
-        _, _, mock_execute, _ = self._run_execute(
-            ["rest_preprocess", "rest_post"],
-            completed_map={"rest_post": self.SUBJECTS},
-            group_tasks={"rest_preprocess"},
-            group_fails={"rest_preprocess"},
-        )
+    def test_a_complete_group_task_stays_skipped_and_names_what_upstream_submits(self, capsys):
+        mock_execute, _, lines = self._lines(
+            capsys, requested_tasks=["rest_preprocess", "rest_post"],
+            completed_map={"rest_preprocess": ["001", "003"]}, group_tasks={"rest_post"})
         assert _submitted_tasks(mock_execute) == ["rest_preprocess"]
+        assert "[resume] rest_post: group result complete, skipping task." in lines
+        assert ("[resume] rest_post: an upstream task submits 1 subject(s) in this run: 002. To update the group "
+                "result with them, run this task without --resume once those jobs finish.") in lines
+
+    def test_a_group_rerun_names_every_subject_of_a_per_subject_task_after_it(self, capsys):
+        mock_execute, _, lines = self._lines(
+            capsys, requested_tasks=["rest_preprocess", "rest_post"],
+            completed_map={"rest_post": self.SUBJECTS},
+            group_tasks={"rest_preprocess"}, group_fails={"rest_preprocess"})
+        assert _submitted_tasks(mock_execute) == ["rest_preprocess"]
+        assert _named_by_upstream("rest_post", self.SUBJECTS) in lines
+
+    def test_a_group_rerun_leaves_a_complete_group_task_after_it_skipped(self, capsys):
+        mock_execute, _, lines = self._lines(
+            capsys, requested_tasks=["rest_preprocess", "rest_post"], completed_map={},
+            group_tasks={"rest_preprocess", "rest_post"}, group_fails={"rest_preprocess"})
+        assert _submitted_tasks(mock_execute) == ["rest_preprocess"]
+        assert any(line.startswith("[resume] rest_post: an upstream task submits 3 subject(s) in this run: "
+                                   "001, 002, 003.") for line in lines)
 
 
 class TestResumeNamesChangedInputs:
@@ -407,10 +414,10 @@ class TestResumeNamesChangedInputs:
                                    "2 skipped subject(s): 001, 002. ")
                    for line in capsys.readouterr().out.splitlines())
 
-    def test_subjects_rerun_for_an_upstream_task_are_not_looked_up(self, db):
+    def test_subjects_an_upstream_task_reruns_are_looked_up_too(self, db):
         _, lookup = self._run(db, {}, requested_tasks=["rest_preprocess", "rest_post"],
                               completed_map={"rest_preprocess": ["001", "003"], "rest_post": self.SUBJECTS})
-        assert lookup.call_args_list[-1].args == (db, "rest_post", "01", ["001", "003"])
+        assert lookup.call_args_list[-1].args == (db, "rest_post", "01", self.SUBJECTS)
 
     def test_nothing_skipped_needs_no_lookup(self, db):
         _, lookup = self._run(db, {"001": 1}, requested_tasks=["rest_preprocess"], completed_map={})
