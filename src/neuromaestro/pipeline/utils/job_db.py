@@ -367,6 +367,8 @@ def _report_input_fingerprint(event):
     if unmatched:
         shown = ", ".join(unmatched[:3]) + (" ..." if len(unmatched) > 3 else "")
         typer.echo(f"  No files matched {len(unmatched)} pattern(s): {shown}")
+    if not event["n_files"]:
+        typer.echo(f"WARNING: no input files found to record ({event['root']})", err=True)
     _report_file_problems("input", event)
 
 

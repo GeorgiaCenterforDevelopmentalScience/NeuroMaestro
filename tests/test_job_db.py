@@ -766,6 +766,12 @@ class TestInputFingerprint:
         _start, inputs = _job_events(self._start(tmp_path, bids, subjects="001 002"))
         assert "sub-002/anat/sub-002_T1w.nii.gz" in self._paths(inputs)
 
+    def test_no_input_file_at_all_is_a_warning(self, tmp_path, capsys):
+        empty = tmp_path / "empty"
+        empty.mkdir()
+        self._start(tmp_path, empty)
+        assert "WARNING: no input files found to record" in capsys.readouterr().err
+
     def test_extra_path_outside_the_input_dir(self, tmp_path, bids, monkeypatch):
         stim = tmp_path / "stimuli" / "sub-001"
         stim.mkdir(parents=True)
@@ -793,7 +799,9 @@ class TestInputFingerprint:
 
     def test_summary_line_goes_to_the_job_log(self, tmp_path, bids, capsys):
         self._start(tmp_path, bids)
-        assert "Input fingerprint: 4 files" in capsys.readouterr().out
+        captured = capsys.readouterr()
+        assert "Input fingerprint: 4 files" in captured.out
+        assert "WARNING" not in captured.err
 
     def test_failure_is_recorded_and_the_job_goes_on(self, tmp_path, bids, monkeypatch, capsys):
         job_db = importlib.import_module("neuromaestro.pipeline.utils.job_db")
