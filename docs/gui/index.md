@@ -45,7 +45,7 @@ This tab is the GUI equivalent of `neuromaestro run`. Configure everything here 
 
 The config directory must be set before task options (Intermed, BIDS, Staged) can populate. Enter the path to your `config/` folder, then choose one of two actions:
 
-- **Init** — first-time setup for a new study. Copies the package template files (`config.yaml`, `hpc_config.yaml`, `project_config/`, `results_check/`, script templates) into the given directory, creating it if needed. Equivalent to `neuromaestro init`. After Init completes, click **Apply** to load the config.
+- **Init** — first-time setup for a new study. Copies the package template files (`config.yaml`, `hpc_config.yaml`, `project_config/`, `results_check/`, script templates) into the given directory, creating it if needed. Equivalent to `neuromaestro init`. An existing file that differs from the bundled one is kept and listed. Delete it and click **Init** again to get the bundled version. After Init completes, click **Apply** to load the config.
 - **Apply** — load an existing config directory. Reads `config.yaml` and populates the task checklists (Intermed, BIDS pipelines, Staged pipelines) with the tasks defined in your config.
 
 :::{tip}

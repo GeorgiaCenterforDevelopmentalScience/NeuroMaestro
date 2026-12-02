@@ -691,11 +691,13 @@ def check_changes_cmd(
 @app.command()
 def init(
     output_dir: str = typer.Argument(..., help="Directory to initialise (e.g. /scratch/my_study)"),
+    force: bool = typer.Option(False, "--force", help="Replace existing files that differ from the bundled ones"),
 ):
     """Initialise a project directory with config and script templates.
 
     Copies global config templates (config.yaml, hpc_config.yaml, project_config/,
-    results_check/) and bash script templates to output_dir.
+    results_check/) and bash script templates to output_dir. An existing file
+    that differs from the bundled one is kept and listed, unless --force is given.
 
     Example:
       neuromaestro init /scratch/my_study
@@ -705,9 +707,17 @@ def init(
     output = Path(output_dir)
     config_out = output / "config"
 
-    copied = init_project_templates(config_out)
+    copied, differing = init_project_templates(config_out, force=force)
     for item in copied:
         typer.echo(f"  Copied {item}")
+    if differing:
+        if force:
+            typer.echo(f"\nReplaced {len(differing)} existing file(s) that differed from the bundled ones:")
+        else:
+            typer.echo(f"\nKept {len(differing)} existing file(s) that differ from the bundled ones. "
+                       "Delete them, or pass --force, to get the bundled versions:")
+        for path in differing:
+            typer.echo(f"  {path}")
 
     scripts_out = output / "scripts"
     typer.echo(f"\nInitialised at: {output}")

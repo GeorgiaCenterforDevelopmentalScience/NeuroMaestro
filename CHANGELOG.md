@@ -22,6 +22,7 @@
 - `check-outputs` and `--resume` check large cohorts much faster.
 - A post step submitted on its own reads its prep step's results, and `run` stops before submitting anything if they are missing.
 - `neuromaestro init` also copies the scripts of the published ds027 example, and its config finds them without edits.
+- Running `neuromaestro init` again keeps and lists the existing files that differ from the bundled ones, unless `--force` is given.
 
 ### Fixed
 - The ICA tasks of the template pipeline now find the anatomy and their preprocessing results. Their preprocessing output moves to `AFNI_derivatives`, next to the other AFNI tasks.

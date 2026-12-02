@@ -76,7 +76,7 @@ def dry_run(tmp_path_factory):
     tmp = tmp_path_factory.mktemp("e2e")
 
     config_dir = tmp / "study" / "config"
-    copied = init_project_templates(config_dir)
+    copied, _ = init_project_templates(config_dir)
     assert "scripts/" in copied
     scripts_dir = tmp / "study" / "scripts"
 

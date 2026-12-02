@@ -664,6 +664,22 @@ class TestInitCmd:
         assert result.exit_code == 0
         assert "NEUROMAESTRO_CONFIG_DIR" in result.output
 
+    @pytest.mark.parametrize("extra, heading, kept", [
+        ((), "Kept 1 existing file(s) that differ from the bundled ones. "
+             "Delete them, or pass --force, to get the bundled versions:", True),
+        (("--force",), "Replaced 1 existing file(s) that differed from the bundled ones:", False),
+    ])
+    def test_rerun_names_the_edited_file(self, tmp_path, extra, heading, kept):
+        runner, app = _runner()
+        runner.invoke(app, ["init", str(tmp_path / "study")])
+        hpc = tmp_path / "study" / "config" / "hpc_config.yaml"
+        hpc.write_text("# mine\n", encoding="utf-8")
+        result = runner.invoke(app, ["init", str(tmp_path / "study"), *extra])
+        assert result.exit_code == 0, result.output
+        lines = result.output.splitlines()
+        assert lines[lines.index(heading) + 1] == "  config/hpc_config.yaml"
+        assert (hpc.read_text(encoding="utf-8") == "# mine\n") is kept
+
 
 
 # ---------------------------------------------------------------------------

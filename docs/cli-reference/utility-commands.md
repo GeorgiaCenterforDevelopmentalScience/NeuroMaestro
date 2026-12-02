@@ -61,11 +61,14 @@ Creates the following layout under the given directory:
 
 Pass `--config-dir /scratch/my_study/config` in all subsequent `neuromaestro` commands, or set `$NEUROMAESTRO_CONFIG_DIR` once to skip it (see [Getting Started](../getting-started/index.md#step-1-initialise-your-config-directory)).
 
+Running `init` again on the same directory adds only what is missing. An existing file that differs from the bundled one, such as an edited `hpc_config.yaml`, is kept and listed. Pass `--force` to replace those files with the bundled versions, for example to take up new templates after an upgrade. Files with other names, such as your own project configs and scripts, are never touched.
+
 **Arguments / Options:**
 
 | Argument/Option | Description |
 |-----------------|-------------|
 | `output_dir` | Directory to initialise (positional, required) |
+| `--force` | Replace existing files that differ from the bundled ones, and list them |
 
 ---
 

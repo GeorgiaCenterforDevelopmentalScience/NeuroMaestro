@@ -148,14 +148,14 @@ class TestInitStudy:
         assert result.color == "warning"
 
     def test_nothing_copied_warns(self, callbacks, tmp_path):
-        with patch(_INIT_FN, return_value=[]):
+        with patch(_INIT_FN, return_value=([], [])):
             result = callbacks.get("init_study")(1, str(tmp_path))
         assert result.color == "warning"
 
     def test_scripts_are_reported_beside_the_config_dir(self, callbacks, tmp_path):
         # init_project_templates writes scripts/ next to config/, not inside it
         config_dir = tmp_path / "study" / "config"
-        with patch(_INIT_FN, return_value=["config.yaml", "scripts/"]) as mock_init:
+        with patch(_INIT_FN, return_value=(["config.yaml", "scripts/"], [])) as mock_init:
             result = callbacks.get("init_study")(1, str(config_dir))
 
         mock_init.assert_called_once_with(config_dir)
@@ -163,8 +163,15 @@ class TestInitStudy:
         # _text, not str(children): repr() escapes the backslashes in a Windows path
         assert str(config_dir.parent / "scripts") in _text(result)
 
+    def test_kept_files_are_listed(self, callbacks, tmp_path):
+        with patch(_INIT_FN, return_value=(["config.yaml", "scripts/"], ["config/hpc_config.yaml"])):
+            result = callbacks.get("init_study")(1, str(tmp_path))
+        assert result.color == "success"
+        assert ("Kept 1 existing file(s) that differ from the bundled ones: config/hpc_config.yaml. "
+                "Delete them and click Init again to get the bundled versions.") in _text(result)
+
     def test_missing_script_templates_is_flagged(self, callbacks, tmp_path):
-        with patch(_INIT_FN, return_value=["config.yaml"]):
+        with patch(_INIT_FN, return_value=(["config.yaml"], [])):
             result = callbacks.get("init_study")(1, str(tmp_path))
 
         assert result.color == "success"

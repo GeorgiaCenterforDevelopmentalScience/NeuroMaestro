@@ -64,7 +64,7 @@ def register_analysis_callbacks(app):
         try:
             from ...pipeline.utils.init_utils import init_project_templates
             config_path = Path(config_dir)
-            copied = init_project_templates(config_path)
+            copied, differing = init_project_templates(config_path)
             if not copied:
                 return dbc.Alert("No template files found in package.", color="warning", className="mb-0")
 
@@ -81,6 +81,12 @@ def register_analysis_callbacks(app):
             else:
                 lines += [html.Br(), html.Span(
                     "Warning: script templates not found in package, so scripts/ was not created.",
+                    style={"color": "orange"},
+                )]
+            if differing:
+                lines += [html.Br(), html.Span(
+                    f"Kept {len(differing)} existing file(s) that differ from the bundled ones: "
+                    f"{', '.join(differing)}. Delete them and click Init again to get the bundled versions.",
                     style={"color": "orange"},
                 )]
             lines += [html.Br(), "Click Apply to load the config."]
