@@ -14,8 +14,8 @@
 echo "Subjects: $SUBJECTS"
 
 # split the space-joined env strings back into arrays
-IFS=' ' read -ra CONDITIONS <<< "$CONDITIONS"
-IFS=' ' read -ra SUB_IDS <<< "$SUBJECTS"
+IFS=' ' read -ra conditions <<< "$CONDITIONS"
+IFS=' ' read -ra subjects <<< "$SUBJECTS"
 
 RESAMPLE_DIR="${OUTPUT_DIR}/resampled"
 GROUP_MASK="${OUTPUT_DIR}/group_mask+tlrc"
@@ -28,6 +28,7 @@ fi
 
 mkdir -p "$OUTPUT_DIR"
 mkdir -p "$RESAMPLE_DIR"
+cd "$OUTPUT_DIR" || exit 1
 
 # resampled datasets are read via sub-brick selectors in the data table; keep them
 # uncompressed so 3dLMEr doesn't pay the gzip decode cost on every read
@@ -40,7 +41,7 @@ export OMP_NUM_THREADS="$JOBS"
 # to MASTER_FILE (stats: linear; mask: nearest-neighbour to stay 0/1)
 MASTER_FILE="${INPUT_DIR}/${PREFIX}${MASTER_ID}/ses-${SESSION}/cards_output/${PREFIX}${MASTER_ID}.results/stats.${PREFIX}${MASTER_ID}_REML+tlrc"
 
-for sub in "${SUB_IDS[@]}"; do
+for sub in "${subjects[@]}"; do
     subj="${PREFIX}${sub}"
     results_dir="${INPUT_DIR}/${subj}/ses-${SESSION}/cards_output/${subj}.results"
     orig_stats="${results_dir}/stats.${subj}_REML+tlrc"
@@ -64,9 +65,9 @@ echo "resampling done"
 # intersection of the resampled subject masks; restricts the LME and the correction step
 3dmask_tool -input "${RESAMPLE_DIR}"/full_mask.*+tlrc.HEAD -frac "${MASK_FRAC}" -prefix "$GROUP_MASK" >/dev/null 2>&1
 
-mask_opt=""
+mask_args=()
 if [ -f "${GROUP_MASK}.HEAD" ]; then
-    mask_opt="-mask ${GROUP_MASK}"
+    mask_args=(-mask "$GROUP_MASK")
 else
     echo "[warn] no group mask built; running without a mask"
 fi
@@ -75,17 +76,17 @@ fi
 # long format: one row per subject x condition, pointing at that condition's coef sub-brick
 
 printf 'Subj\tcond\tInputFile\n' > "$TABLE_FILE"
-for sub in "${SUB_IDS[@]}"; do
+for sub in "${subjects[@]}"; do
     subj="${PREFIX}${sub}"
     stats_file="${RESAMPLE_DIR}/stats.${subj}_REML+tlrc"
     if [ ! -f "${stats_file}.HEAD" ]; then
         echo "  [missing resampled stats, skipping]: ${subj}"
         continue
     fi
-    for cond in "${CONDITIONS[@]}"; do
-        idx=$(3dinfo -label2index "${cond}#0_Coef" "${stats_file}" 2>/dev/null)
-        if [ -n "$idx" ]; then
-            printf '%s\t%s\t%s\n' "${subj}" "${cond}" "${stats_file}[${idx}]" >> "$TABLE_FILE"
+    for cond in "${conditions[@]}"; do
+        coef_index=$(3dinfo -label2index "${cond}#0_Coef" "$stats_file" 2>/dev/null)
+        if [ -n "$coef_index" ]; then
+            printf '%s\t%s\t%s\n' "$subj" "$cond" "${stats_file}[${coef_index}]" >> "$TABLE_FILE"
         else
             echo "  [no sub-brick '${cond}#0_Coef' for ${subj}, skipping this cell]"
         fi
@@ -104,13 +105,14 @@ fi
 # added by hand; for those, append extra -gltCode entries below)
 glt_args=()
 glt_labels=()
-for c in "${CONDITIONS[@]}"; do
-    glt_args+=( -gltCode "$c" "cond : 1*$c" )
-    glt_labels+=( "$c" )
+for cond in "${conditions[@]}"; do
+    glt_args+=( -gltCode "$cond" "cond : 1*$cond" )
+    glt_labels+=( "$cond" )
 done
-for ((i=0; i<${#CONDITIONS[@]}; i++)); do
-    for ((j=i+1; j<${#CONDITIONS[@]}; j++)); do
-        a=${CONDITIONS[i]}; b=${CONDITIONS[j]}
+for ((i = 0; i < ${#conditions[@]}; i++)); do
+    for ((j = i + 1; j < ${#conditions[@]}; j++)); do
+        a="${conditions[i]}"
+        b="${conditions[j]}"
         glt_args+=( -gltCode "${a}-${b}" "cond : 1*$a -1*$b" )
         glt_labels+=( "${a}-${b}" )
     done
@@ -119,34 +121,30 @@ done
 # ---------------------------------- Run 3dLMEr ---------------------------------------
 # within-subject cond factor with a random intercept per subject; -resid feeds the correction
 
-( cd "$OUTPUT_DIR" || exit
-  3dLMEr -prefix cards_group_LMEr -jobs "$JOBS" $mask_opt  \
-    -resid cards_group_LMEr_resid                          \
-    -model 'cond+(1|Subj)'                                 \
-    -SS_type 3                                             \
-    "${glt_args[@]}"                                       \
+3dLMEr -prefix cards_group_LMEr -jobs "$JOBS" "${mask_args[@]}" \
+    -resid cards_group_LMEr_resid                               \
+    -model 'cond+(1|Subj)'                                      \
+    -SS_type 3                                                  \
+    "${glt_args[@]}"                                            \
     -dataTable @"$TABLE_FILE"
-)
 
 # ---------------------- Multiple-comparison correction -------------------------------
 # 1) ACF smoothness from residuals  2) cluster-size threshold  3) apply to each GLT map
 
-( cd "$OUTPUT_DIR" || exit
-  3dFWHMx -acf acf_curve.1D $mask_opt -input cards_group_LMEr_resid+tlrc > acf_params.txt
+3dFWHMx -acf acf_curve.1D "${mask_args[@]}" -input cards_group_LMEr_resid+tlrc > acf_params.txt
 
-  # a b c are the ACF model parameters on the last line of the 3dFWHMx output
-  read -r acf_a acf_b acf_c _ <<< "$(tail -n 1 acf_params.txt)"
+# a b c are the ACF model parameters on the last line of the 3dFWHMx output
+read -r acf_a acf_b acf_c _ <<< "$(tail -n 1 acf_params.txt)"
 
-  # single pthr/athr -> the size comes out as one value; -nodec rounds it up to an integer
-  3dClustSim -acf "$acf_a" "$acf_b" "$acf_c" $mask_opt \
+# single pthr/athr -> the size comes out as one value; -nodec rounds it up to an integer
+3dClustSim -acf "$acf_a" "$acf_b" "$acf_c" "${mask_args[@]}" \
     -pthr "$PTHR" -athr "$ATHR" -nodec -prefix clustsim
-)
 
 # cluster-size threshold (voxels) for the requested NN, bisided
-CLUST_1D="${OUTPUT_DIR}/clustsim.NN${NN}_bisided.1D"
-nvox=$(awk '!/^#/{print $2; exit}' "$CLUST_1D" 2>/dev/null)
-if [ -z "$nvox" ]; then
-    echo "[warn] could not read cluster size from $CLUST_1D; skipping 3dClusterize"
+clustsim_table="${OUTPUT_DIR}/clustsim.NN${NN}_bisided.1D"
+min_cluster=$(awk '!/^#/{print $2; exit}' "$clustsim_table" 2>/dev/null)
+if [ -z "$min_cluster" ]; then
+    echo "[warn] could not read cluster size from $clustsim_table; skipping 3dClusterize"
     exit 0
 fi
 
@@ -154,18 +152,19 @@ fi
 LMER_OUT="${OUTPUT_DIR}/cards_group_LMEr+tlrc"
 for label in "${glt_labels[@]}"; do
     # 3dLMEr stores the effect in "<label>" and its z-statistic in "<label> Z"
-    ithr=$(3dinfo -label2index "${label} Z" "$LMER_OUT" 2>/dev/null)
-    if [ -z "$ithr" ]; then
+    z_index=$(3dinfo -label2index "${label} Z" "$LMER_OUT" 2>/dev/null)
+    if [ -z "$z_index" ]; then
         echo "  [no '${label} Z' stat sub-brick, skipping]"
         continue
     fi
-    idat=$(3dinfo -label2index "${label}" "$LMER_OUT" 2>/dev/null)
-    idat_opt=""
-    [ -n "$idat" ] && idat_opt="-idat $idat -pref_dat clusters_${label}_dat.nii.gz"
-    ( cd "$OUTPUT_DIR" || exit
-      3dClusterize -inset "$LMER_OUT" -ithr "$ithr" $idat_opt $mask_opt -NN "$NN" \
-        -bisided "p=$PTHR" -clust_nvox "$nvox"                                    \
+    effect_index=$(3dinfo -label2index "${label}" "$LMER_OUT" 2>/dev/null)
+    effect_args=()
+    if [ -n "$effect_index" ]; then
+        effect_args=(-idat "$effect_index" -pref_dat "clusters_${label}_dat.nii.gz")
+    fi
+
+    3dClusterize -inset "$LMER_OUT" -ithr "$z_index" "${effect_args[@]}" "${mask_args[@]}" -NN "$NN" \
+        -bisided "p=$PTHR" -clust_nvox "$min_cluster"                                         \
         -pref_map "clusters_${label}.nii.gz" >/dev/null 2>&1
-    )
-    echo "  clusterized ${label}: ithr=${ithr}, p=${PTHR}, nvox>=${nvox}"
+    echo "  clusterized ${label}: ithr=${z_index}, p=${PTHR}, nvox>=${min_cluster}"
 done

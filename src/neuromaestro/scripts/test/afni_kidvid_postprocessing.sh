@@ -24,7 +24,7 @@ GroupB_IDS=(
 )
 
 # split the space-joined env string back into an array
-IFS=' ' read -ra CONTRASTS <<< "$CONTRASTS"
+IFS=' ' read -ra contrasts <<< "$CONTRASTS"
 
 RESAMPLE_DIR="${OUTPUT_DIR}/resampled"
 
@@ -35,6 +35,7 @@ fi
 
 mkdir -p "$OUTPUT_DIR"
 mkdir -p "$RESAMPLE_DIR"
+cd "$OUTPUT_DIR" || exit 1
 
 # Reference grid for resampling: one subject's stats define the common grid
 MASTER_FILE="${INPUT_DIR}/${PREFIX}${MASTER_ID}/ses-${SESSION}/kidvid_output/${PREFIX}${MASTER_ID}.results/stats.${PREFIX}${MASTER_ID}_REML+tlrc"
@@ -70,9 +71,9 @@ echo "resampling done"
 GROUP_MASK="${OUTPUT_DIR}/group_mask+tlrc"
 3dmask_tool -input "${RESAMPLE_DIR}"/full_mask.*+tlrc.HEAD -frac "${MASK_FRAC}" -prefix "$GROUP_MASK" >/dev/null 2>&1
 
-mask_opt=""
+mask_args=()
 if [ -f "${GROUP_MASK}.HEAD" ]; then
-    mask_opt="-mask ${GROUP_MASK}"
+    mask_args=(-mask "$GROUP_MASK")
 else
     echo "[warn] no group mask built; running without a mask"
 fi
@@ -81,59 +82,66 @@ fi
 
 # For each contrast, assemble the two groups' "label dataset[coef]" pairs and run 3dttest++.
 
-for contrast in "${CONTRASTS[@]}"; do
+for contrast in "${contrasts[@]}"; do
     out_prefix="Stats_GroupA_vs_GroupB_${contrast}"
     echo "processing: ${contrast}"
 
     # "label dataset[coef]" pairs per group (label selector, no 3dinfo needed)
-    setA_args=()
+    group_a=()
+    n_a=0
     for sub in "${GroupA_IDS[@]}"; do
         f="${RESAMPLE_DIR}/stats.${PREFIX}${sub}_REML+tlrc"
-        [ -f "${f}.HEAD" ] && setA_args+=( "${PREFIX}${sub}" "${f}[${contrast}#0_Coef]" )
+        if [ -f "${f}.HEAD" ]; then
+            group_a+=( "${PREFIX}${sub}" "${f}[${contrast}#0_Coef]" )
+            n_a=$((n_a + 1))
+        fi
     done
 
-    setB_args=()
+    group_b=()
+    n_b=0
     for sub in "${GroupB_IDS[@]}"; do
         f="${RESAMPLE_DIR}/stats.${PREFIX}${sub}_REML+tlrc"
-        [ -f "${f}.HEAD" ] && setB_args+=( "${PREFIX}${sub}" "${f}[${contrast}#0_Coef]" )
+        if [ -f "${f}.HEAD" ]; then
+            group_b+=( "${PREFIX}${sub}" "${f}[${contrast}#0_Coef]" )
+            n_b=$((n_b + 1))
+        fi
     done
 
-    if [ ${#setA_args[@]} -eq 0 ] || [ ${#setB_args[@]} -eq 0 ]; then
-        echo "  [skip] not enough subjects (GroupA: $(( ${#setA_args[@]} / 2 )), GroupB: $(( ${#setB_args[@]} / 2 )))"
+    if [ "$n_a" -eq 0 ] || [ "$n_b" -eq 0 ]; then
+        echo "  [skip] not enough subjects (GroupA: ${n_a}, GroupB: ${n_b})"
         continue
     fi
 
     # relative -prefix + cd: 3dttest++ -Clustsim rejects an absolute -prefix.
     # to control for nuisance variables, add: -covariates cov.1D -center DIFF
-    ( cd "$OUTPUT_DIR" && 3dttest++ -prefix "$out_prefix" $mask_opt -AminusB \
-        -setA GroupA "${setA_args[@]}"                                       \
-        -setB GroupB "${setB_args[@]}"                                       \
-        -Clustsim "$CLUSTSIM" )
+    3dttest++ -prefix "$out_prefix" "${mask_args[@]}" -AminusB \
+        -setA GroupA "${group_a[@]}"                            \
+        -setB GroupB "${group_b[@]}"                            \
+        -Clustsim "$CLUSTSIM"
 
-    echo "  done (GroupA: $(( ${#setA_args[@]} / 2 )), GroupB: $(( ${#setB_args[@]} / 2 )))"
-done
+    echo "  done (GroupA: ${n_a}, GroupB: ${n_b})"
 
-# ---------------------- Multiple-comparison correction -------------------------------
-# 3dttest++ -Clustsim already computed per-contrast cluster tables (.CSimA .1D + embedded
-# header attrs); look up the size for (PTHR, ATHR) and apply 3dClusterize to each stat
-# sub-brick. -Clustsim auto-enables -toz, so the stat is "<base>_Zscr" and the effect
-# estimate is "<base>_mean".
-for contrast in "${CONTRASTS[@]}"; do
-    out_prefix="Stats_GroupA_vs_GroupB_${contrast}"
+    # ---------------------- Multiple-comparison correction -------------------------------
+    # 3dttest++ -Clustsim already computed per-contrast cluster tables (.CSimA .1D + embedded
+    # header attrs); look up the size for (PTHR, ATHR) and apply 3dClusterize to each stat
+    # sub-brick. -Clustsim auto-enables -toz, so the stat is "<base>_Zscr" and the effect
+    # estimate is "<base>_mean".
     dset="${OUTPUT_DIR}/${out_prefix}+tlrc"
-    csim_1d="${OUTPUT_DIR}/${out_prefix}.CSimA.NN${NN}_bisided.1D"
+    clustsim_table="${OUTPUT_DIR}/${out_prefix}.CSimA.NN${NN}_bisided.1D"
 
     # skip contrasts with no result or no embedded clustsim table
-    [ -f "${dset}.HEAD" ] || continue
-    if [ ! -f "$csim_1d" ]; then
+    if [ ! -f "${dset}.HEAD" ]; then
+        continue
+    fi
+    if [ ! -f "$clustsim_table" ]; then
         echo "  [no clustsim table for ${contrast}, skipping correction]"
         continue
     fi
 
     # cluster-size threshold (voxels) for this (PTHR, ATHR) from the embedded table
-    nvox=$(1d_tool.py -infile "$csim_1d" -csim_pthr "$PTHR" -csim_alpha "$ATHR" \
-                      -csim_show_clustsize -verb 0 2>/dev/null | tail -n 1)
-    if [ -z "$nvox" ]; then
+    min_cluster=$(1d_tool.py -infile "$clustsim_table" -csim_pthr "$PTHR" -csim_alpha "$ATHR" \
+                             -csim_show_clustsize -verb 0 2>/dev/null | tail -n 1)
+    if [ -z "$min_cluster" ]; then
         echo "  [could not read cluster size for ${contrast}, skipping]"
         continue
     fi
@@ -142,19 +150,22 @@ for contrast in "${CONTRASTS[@]}"; do
     for base in GroupA-GroupB GroupA GroupB; do
 
         # ithr: z-stat sub-brick to threshold on; idat: matching effect (mean) to report
-        ithr=$(3dinfo -label2index "${base}_Zscr" "$dset" 2>/dev/null)
-        [ -z "$ithr" ] && { echo "  [no '${base}_Zscr' in ${contrast}, skipping]"; continue; }
+        z_index=$(3dinfo -label2index "${base}_Zscr" "$dset" 2>/dev/null)
+        if [ -z "$z_index" ]; then
+            echo "  [no '${base}_Zscr' in ${contrast}, skipping]"
+            continue
+        fi
 
-        idat=$(3dinfo -label2index "${base}_mean" "$dset" 2>/dev/null)
-        idat_opt=""
-        [ -n "$idat" ] && idat_opt="-idat $idat -pref_dat clusters_${contrast}_${base}_dat.nii.gz"
+        mean_index=$(3dinfo -label2index "${base}_mean" "$dset" 2>/dev/null)
+        mean_args=()
+        if [ -n "$mean_index" ]; then
+            mean_args=(-idat "$mean_index" -pref_dat "clusters_${contrast}_${base}_dat.nii.gz")
+        fi
 
         # voxelwise p=PTHR (bisided) + cluster size -> surviving-cluster map
-        ( cd "$OUTPUT_DIR" || exit
-          3dClusterize -inset "$dset" -ithr "$ithr" $idat_opt $mask_opt -NN "$NN" \
-            -bisided "p=$PTHR" -clust_nvox "$nvox"                                \
+        3dClusterize -inset "$dset" -ithr "$z_index" "${mean_args[@]}" "${mask_args[@]}" -NN "$NN" \
+            -bisided "p=$PTHR" -clust_nvox "$min_cluster"                                       \
             -pref_map "clusters_${contrast}_${base}.nii.gz" >/dev/null 2>&1
-        )
-        echo "  clusterized ${contrast}/${base}: ithr=${ithr}, p=${PTHR}, nvox>=${nvox}"
+        echo "  clusterized ${contrast}/${base}: ithr=${z_index}, p=${PTHR}, nvox>=${min_cluster}"
     done
 done
