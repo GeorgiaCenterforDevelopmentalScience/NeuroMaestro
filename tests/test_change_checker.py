@@ -313,9 +313,18 @@ class TestChangedInputCounts:
         _run(study, "002")
         _merge(study)
         study.t1.write_bytes(b"re-converted")
-        (study.t1.parent / "sub-001_T2w.nii.gz").write_bytes(b"t2")
-        study.t1.parent.joinpath("sub-001_T1w.json").write_text("{}")
-        assert changed_input_counts(str(study.db), "rest_preprocess", "01") == {"001": 3}
+        (study.bids / "dataset_description.json").write_text('{"Name": "x"}')
+        assert changed_input_counts(str(study.db), "rest_preprocess", "01") == {"001": 2, "002": 1}
+
+    def test_added_files_are_left_out(self, study):
+        _run(study)
+        _merge(study)
+        later_session = study.bids / "sub-001" / "ses-02" / "anat"
+        later_session.mkdir(parents=True)
+        (later_session / "sub-001_ses-02_T1w.nii.gz").write_bytes(b"t1")
+        (study.bids / "task-rest_bold.json").write_text("{}")
+        assert changed_input_counts(str(study.db), "rest_preprocess", "01") == {}
+        assert {row["change"] for row in check_changes(str(study.db)).rows} == {"added"}
 
     def test_missing_files_count(self, study):
         _run(study)

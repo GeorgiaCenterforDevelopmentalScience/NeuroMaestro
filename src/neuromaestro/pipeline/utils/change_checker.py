@@ -185,7 +185,7 @@ def check_changes(db_path: str, tasks=None, subjects=None, sessions=None) -> Cha
 
 def changed_input_counts(db_path: str, task: str, session: str,
                          subjects: Optional[List[str]] = None) -> Dict[Optional[str], int]:
-    """Input files changed since the task's latest successful run, per subject (None for a group run), metadata-only changes left out."""
+    """Input files modified or missing since the task's latest successful run, per subject (None for a group run)."""
     conn = _connect_read_only(db_path)
     try:
         if not _has_file_sets(conn):
@@ -197,7 +197,8 @@ def changed_input_counts(db_path: str, task: str, session: str,
             if job["input_set_id"] is None:
                 continue
             changes = _compare_recorded_set(conn, job["input_set_id"], stat_cache, glob_cache)
-            n = sum(1 for change in changes if change["change"] != "metadata")
+            # added files are mostly a later session or a sibling task's output, which check-changes still lists
+            n = sum(1 for change in changes if change["change"] in ("modified", "missing"))
             if n:
                 counts[None if _is_group_job(job["job_id"]) else job["subject"]] = n
         return counts
