@@ -97,6 +97,151 @@ def _parse_comma_list(values):
         result.extend([v.strip() for v in item.split(',') if v.strip()])
     return result
 
+
+def _prepare_directories(input_dir: str, output_dir: str, work_dir: str, project: str):
+    """Absolute input, output and work directories, the last two under the project, plus the work directory as given."""
+    # Resolve once here: the wrapper re-reads these on a compute node whose
+    # working directory need not match the submit host's.
+    input_dir = os.path.abspath(input_dir)
+    output_dir = os.path.abspath(output_dir)
+    work_dir = os.path.abspath(work_dir)
+    if not Path(input_dir).exists():
+        typer.echo(f"Error: Input directory not found: {input_dir}", err=True)
+        raise typer.Exit(1)
+    # the database sits under --work itself, not under the project folder
+    original_work_dir = work_dir
+    if project:
+        work_dir = os.path.join(work_dir, project)
+        output_dir = os.path.join(output_dir, project)
+    Path(work_dir).mkdir(parents=True, exist_ok=True)
+    Path(output_dir).mkdir(parents=True, exist_ok=True)
+    return input_dir, output_dir, work_dir, original_work_dir
+
+
+def _load_run_project(project: str):
+    """The project config with its subject prefix and container directory."""
+    try:
+        project_config = load_project_config(project)
+        typer.echo(f"Loaded project: {project}")
+    except FileNotFoundError as e:
+        typer.echo(f"Error: {e}", err=True)
+        raise typer.Exit(1)
+    prefix = project_config.get('prefix', 'sub-')
+    container_dir = project_config.get('envir_dir', {}).get('container_dir')
+    if not container_dir:
+        raise ValueError("container_dir not found in envir_dir config")
+    if not prefix:
+        typer.echo("Error: 'prefix' in the project config is empty. Set it to the subject folder prefix, "
+                   "or remove it to use 'sub-'.", err=True)
+        raise typer.Exit(1)
+    return project_config, prefix, container_dir
+
+
+def _run_preflight(project_config: dict, global_config: dict) -> None:
+    from .utils.preflight import PreflightChecker, print_preflight_report
+    result = PreflightChecker(project_config=project_config, global_config=global_config).run_all()
+    print_preflight_report(result)
+    if not result.ok:
+        raise typer.Exit(1)
+
+
+def _requested_tasks(options: TaskOptions, output_dir: str, project_config: dict) -> List[str]:
+    """The expanded task list, stopping the run when it is empty or reads a missing upstream output."""
+    requested_tasks = collect_and_expand_tasks(TaskRegistry(), options)
+    if not requested_tasks:
+        typer.echo("Error: No tasks specified", err=True)
+        raise typer.Exit(1)
+    typer.echo(f"Tasks: {requested_tasks}")
+
+    missing_inputs = missing_upstream_outputs(requested_tasks, output_dir, project_config)
+    if missing_inputs:
+        typer.echo("Error: a task reads the output of a task that is not in this run, "
+                   "and that output is missing under --output:", err=True)
+        for line in missing_inputs:
+            typer.echo(f"  {line}", err=True)
+        typer.echo("Run that task first, add it to this run, or check --output and --project. "
+                   "Nothing was submitted.", err=True)
+        raise typer.Exit(1)
+    return requested_tasks
+
+
+def _run_subjects(subjects: Optional[str], input_dir: str, prefix: str, check_input: bool) -> List[str]:
+    """Subject IDs from the list or file, checked for valid IDs and, with check_input, a folder in --input."""
+    if not subjects:
+        typer.echo("Error: subjects parameter is required", err=True)
+        raise typer.Exit(1)
+    user_subjects = _parse_subjects(subjects)
+    id_error = subject_id_error(user_subjects)
+    if not id_error and check_input:
+        id_error = missing_subjects_error(input_dir, user_subjects, prefix)
+    if id_error:
+        typer.echo(f"Error: {id_error}", err=True)
+        raise typer.Exit(1)
+    typer.echo(f"Subjects: {user_subjects}")
+    return user_subjects
+
+
+def _database_path(project_config: dict, original_work_dir: str) -> str:
+    """The job database path from the project config, its folder created."""
+    db_path = ((project_config.get('database') or {}).get('db_path')
+               or '$WORK_DIR/database/pipeline_jobs.db')
+    db_path = db_path.replace('$WORK_DIR', original_work_dir)
+    if '$WORK_DIR' in db_path:
+        typer.echo("Error: 'database.db_path' contains unresolved '$WORK_DIR'. Check your project config.", err=True)
+        raise typer.Exit(1)
+    db_dir = os.path.dirname(db_path)
+    if db_dir:
+        os.makedirs(db_dir, exist_ok=True)
+    return db_path
+
+
+def _resume_checks_config(project: str) -> Optional[str]:
+    """The project's checks file for --resume, or None with a warning when it is missing."""
+    from .utils.output_checker import load_checks_config
+    try:
+        checks_config_path = load_checks_config(project)
+    except FileNotFoundError as e:
+        typer.echo(f"Warning: {e}", err=True)
+        typer.echo("Warning: --resume requested but no checks config found. "
+                   "Proceeding without skipping.", err=True)
+        return None
+    typer.echo(f"[resume] Loaded output checks: {checks_config_path}")
+    return checks_config_path
+
+
+def _print_summary(all_job_ids: dict, dry_run: bool) -> int:
+    typer.echo(f"\n=== Summary ===")
+    total_jobs = sum(len(job_list) for job_list in all_job_ids.values())
+    typer.echo(f"Tasks executed: {len(all_job_ids)}")
+    typer.echo(f"Jobs submitted: {total_jobs}")
+    if not dry_run:
+        for task_name, job_ids in all_job_ids.items():
+            if job_ids:
+                typer.echo(f"  {task_name}: {', '.join(job_ids)}")
+    return total_jobs
+
+
+def _wait_for_all(all_job_ids: dict, polling_interval: int) -> None:
+    all_jobs = [job for job_list in all_job_ids.values() for job in job_list]
+    if all_jobs:
+        typer.echo(f"\n=== Waiting for jobs ===")
+        wait_for_jobs(all_jobs, polling_interval)
+    else:
+        typer.echo("No jobs to wait for")
+
+
+def _print_follow_up(db_path: str, merge_work_dir: str) -> None:
+    typer.echo("\n" + "="*60)
+    typer.echo(f"\nJob logs are written as JSON under:")
+    typer.echo(f"  {os.path.dirname(db_path)}/json/")
+    typer.echo(f"\nMerge them into the database before checking job status (again for newer results):")
+    typer.echo(f"  neuromaestro merge-logs {merge_work_dir} --db-path {db_path}")
+    typer.echo(f"\nThen check job status:")
+    typer.echo(f"  python -m neuromaestro.pipeline.utils.job_db query_jobs --db-path {db_path}")
+    typer.echo(f"\nOr only the 20 most recent jobs:")
+    typer.echo(f"  python -m neuromaestro.pipeline.utils.job_db query_jobs --limit 20 --db-path {db_path}")
+
+
 @app.command()
 def run(
     subjects: Optional[str] = typer.Option(..., help="Subject list or txt file path"),
@@ -149,80 +294,12 @@ def run(
             staged_prep=staged_prep,
             staged_post=staged_post,
         )
-                
-        # Resolve once here: the wrapper re-reads these on a compute node whose
-        # working directory need not match the submit host's.
-        input_dir = os.path.abspath(input_dir)
-        output_dir = os.path.abspath(output_dir)
-        work_dir = os.path.abspath(work_dir)
-
-        # Validate input
-        if not Path(input_dir).exists():
-            typer.echo(f"Error: Input directory not found: {input_dir}", err=True)
-            raise typer.Exit(1)
-        
-        # Store original work_dir for database
-        original_work_dir = work_dir
-        
-        # Adjust paths for project, input_path/project/
-        if project:
-            work_dir = os.path.join(work_dir, project)
-            output_dir = os.path.join(output_dir, project)
-        
-        Path(work_dir).mkdir(parents=True, exist_ok=True)
-        Path(output_dir).mkdir(parents=True, exist_ok=True)
-        
-        # Load project config
-        try:
-            project_config = load_project_config(project)
-            typer.echo(f"Loaded project: {project}")
-        except FileNotFoundError as e:
-            typer.echo(f"Error: {e}", err=True)
-            raise typer.Exit(1)
-        
-        # Extract global parameters (root-level config)
-        prefix = project_config.get('prefix', 'sub-')
-        envir_dir = project_config.get('envir_dir', {})
-        container_dir = envir_dir.get('container_dir')
-        if not container_dir:
-            raise ValueError("container_dir not found in envir_dir config")
-
-        if not prefix:
-            typer.echo("Error: 'prefix' in the project config is empty. Set it to the subject folder prefix, "
-                       "or remove it to use 'sub-'.", err=True)
-            raise typer.Exit(1)
-
-        # Pre-flight checks
+        input_dir, output_dir, work_dir, original_work_dir = _prepare_directories(
+            input_dir, output_dir, work_dir, project)
+        project_config, prefix, container_dir = _load_run_project(project)
         if not skip_preflight:
-            from .utils.preflight import PreflightChecker, print_preflight_report
-            checker = PreflightChecker(
-                project_config=project_config,
-                global_config=config,
-            )
-            preflight_result = checker.run_all()
-            print_preflight_report(preflight_result)
-            if not preflight_result.ok:
-                raise typer.Exit(1)
-    
-        registry = TaskRegistry()
-
-        # Expand tasks
-        requested_tasks = collect_and_expand_tasks(registry, options)
-        if not requested_tasks:
-            typer.echo("Error: No tasks specified", err=True)
-            raise typer.Exit(1)
-        
-        typer.echo(f"Tasks: {requested_tasks}")
-
-        missing_inputs = missing_upstream_outputs(requested_tasks, output_dir, project_config)
-        if missing_inputs:
-            typer.echo("Error: a task reads the output of a task that is not in this run, "
-                       "and that output is missing under --output:", err=True)
-            for line in missing_inputs:
-                typer.echo(f"  {line}", err=True)
-            typer.echo("Run that task first, add it to this run, or check --output and --project. "
-                       "Nothing was submitted.", err=True)
-            raise typer.Exit(1)
+            _run_preflight(project_config, config)
+        requested_tasks = _requested_tasks(options, output_dir, project_config)
 
         if not skip_bids_validation and not prep:
             if bids_prep or mriqc in (MRIQCChoice.individual, MRIQCChoice.all):
@@ -231,24 +308,11 @@ def run(
 
         dag_executor = DAGExecutor(config)
 
-        # Setup context
-        if not subjects:
-            typer.echo("Error: subjects parameter is required", err=True)
-            raise typer.Exit(1)
-
-        # Parse subjects (from file or string)
-        user_subjects = _parse_subjects(subjects)
-        id_error = subject_id_error(user_subjects)
         # With --prep, --input holds raw archives or DICOM folders, not one entry per subject
-        if not id_error and not skip_bids_validation and not prep:
-            id_error = missing_subjects_error(input_dir, user_subjects, prefix)
-        if id_error:
-            typer.echo(f"Error: {id_error}", err=True)
-            raise typer.Exit(1)
+        user_subjects = _run_subjects(subjects, input_dir, prefix,
+                                      check_input=not skip_bids_validation and not prep)
         context = {'subjects': user_subjects}
-        typer.echo(f"Subjects: {user_subjects}")
 
-        # Setup environment
         # envir_dir is read straight from project_config when the wrapper is
         # written, so it does not belong here.
         option_env = {
@@ -258,30 +322,9 @@ def run(
         }
         option_env = {k: v for k, v in option_env.items() if v is not None}
 
-        # Setup database
-        db_path = ((project_config.get('database') or {}).get('db_path')
-                   or '$WORK_DIR/database/pipeline_jobs.db')
-        db_path = db_path.replace('$WORK_DIR', original_work_dir)
-        if '$WORK_DIR' in db_path:
-            typer.echo("Error: 'database.db_path' contains unresolved '$WORK_DIR'. Check your project config.", err=True)
-            raise typer.Exit(1)
+        db_path = _database_path(project_config, original_work_dir)
 
-        # Create db directory
-        db_dir = os.path.dirname(db_path)
-        if db_dir:
-            os.makedirs(db_dir, exist_ok=True)
-
-        # Resume: locate per-project checks config
-        checks_config_path = None
-        if resume:
-            from .utils.output_checker import load_checks_config
-            try:
-                checks_config_path = load_checks_config(project)
-                typer.echo(f"[resume] Loaded output checks: {checks_config_path}")
-            except FileNotFoundError as e:
-                typer.echo(f"Warning: {e}", err=True)
-                typer.echo("Warning: --resume requested but no checks config found. "
-                           "Proceeding without skipping.", err=True)
+        checks_config_path = _resume_checks_config(project) if resume else None
         if checks_config_path and not dry_run:
             # before this run's execution log exists, which the merge would archive
             from .utils.merge_logs_create_db import merge_once
@@ -320,30 +363,10 @@ def run(
             checks_config_path=checks_config_path,
             execution_id=execution_id,
         )
-        # Display summary
-        typer.echo(f"\n=== Summary ===")
-        total_jobs = sum(len(job_list) for job_list in all_job_ids.values())
-        typer.echo(f"Tasks executed: {len(all_job_ids)}")
-        typer.echo(f"Jobs submitted: {total_jobs}")
-        
-        if not dry_run:
-            for task_name, job_ids in all_job_ids.items():
-                if job_ids:
-                    typer.echo(f"  {task_name}: {', '.join(job_ids)}")
-        
-        # Wait for jobs if requested
+        total_jobs = _print_summary(all_job_ids, dry_run)
         if wait and not dry_run:
-            all_jobs = []
-            for job_list in all_job_ids.values():
-                all_jobs.extend(job_list)
-            
-            if all_jobs:
-                typer.echo(f"\n=== Waiting for jobs ===")
-                wait_for_jobs(all_jobs, polling_interval)
-            else:
-                typer.echo("No jobs to wait for")
-        
-        # Update execution status
+            _wait_for_all(all_job_ids, polling_interval)
+
         if execution_id:
             update_pipeline_execution(
                 execution_id=execution_id,
@@ -351,17 +374,9 @@ def run(
                 total_jobs=total_jobs,
                 db_path=db_path
             )
-            
+
         if not dry_run and all_job_ids:
-            typer.echo("\n" + "="*60)
-            typer.echo(f"\nJob logs are written as JSON under:")
-            typer.echo(f"  {os.path.dirname(db_path)}/json/")
-            typer.echo(f"\nMerge them into the database before checking job status (again for newer results):")
-            typer.echo(f"  neuromaestro merge-logs {original_work_dir or work_dir} --db-path {db_path}")
-            typer.echo(f"\nThen check job status:")
-            typer.echo(f"  python -m neuromaestro.pipeline.utils.job_db query_jobs --db-path {db_path}")
-            typer.echo(f"\nOr only the 20 most recent jobs:")
-            typer.echo(f"  python -m neuromaestro.pipeline.utils.job_db query_jobs --limit 20 --db-path {db_path}")
+            _print_follow_up(db_path, original_work_dir or work_dir)
 
         typer.echo("\n=== Completed ===")
     
