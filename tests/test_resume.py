@@ -290,10 +290,14 @@ def _submitted_tasks(mock_execute):
     return [c[0][0].name for c in mock_execute.call_args_list]
 
 
+_MOVE_FIRST = ("If its script stops or skips when earlier results exist, as afni_proc and the bundled "
+               "AFNI group scripts do, move them away first.")
+
+
 def _named_by_upstream(task, subjects):
     return (f"[resume] {task}: an upstream task reruns {len(subjects)} of the skipped subject(s): "
             f"{', '.join(subjects)}. Their results here may be built from the outputs it replaces. "
-            "To rerun them, run this task for them without --resume once those jobs finish.")
+            f"To rerun them, run this task for them without --resume once those jobs finish. {_MOVE_FIRST}")
 
 
 class TestResumeNamesWhatUpstreamReruns:
@@ -359,7 +363,7 @@ class TestResumeNamesWhatUpstreamReruns:
         assert _submitted_tasks(mock_execute) == ["rest_preprocess"]
         assert "[resume] rest_post: group result complete, skipping task." in lines
         assert ("[resume] rest_post: an upstream task submits 1 subject(s) in this run: 002. To update the group "
-                "result with them, run this task without --resume once those jobs finish.") in lines
+                f"result with them, run this task without --resume once those jobs finish. {_MOVE_FIRST}") in lines
 
     def test_a_group_rerun_names_every_subject_of_a_per_subject_task_after_it(self, capsys):
         mock_execute, _, lines = self._lines(
@@ -402,8 +406,8 @@ class TestResumeNamesChangedInputs:
         lookup.assert_called_once_with(db, "rest_preprocess", "01", ["001", "003"])
         assert _submitted(mock_execute, "rest_preprocess") == ["002"]
         assert ("[resume] rest_preprocess: inputs changed since the last successful run of 1 skipped subject(s): "
-                "003. To rerun them, pass them to --subjects without --resume. check-changes lists the files."
-                ) in capsys.readouterr().out.splitlines()
+                f"003. To rerun them, pass them to --subjects without --resume. {_MOVE_FIRST} "
+                "check-changes lists the files.") in capsys.readouterr().out.splitlines()
 
     def test_a_task_skipped_whole_is_looked_up_too(self, db, capsys):
         mock_execute, lookup = self._run(db, {"002": 5, "001": 1}, requested_tasks=["rest_preprocess"],
@@ -433,7 +437,7 @@ class TestResumeNamesChangedInputs:
         lookup.assert_called_once_with(db, "rest_preprocess", "01", None)
         mock_execute.assert_not_called()
         assert ("[resume] rest_preprocess: 4 input file(s) changed since the last successful group run. "
-                "To rerun it, run the task without --resume. check-changes lists the files."
+                f"To rerun it, run the task without --resume. {_MOVE_FIRST} check-changes lists the files."
                 ) in capsys.readouterr().out.splitlines()
 
     def test_a_group_task_reads_only_its_group_run(self, db, capsys):

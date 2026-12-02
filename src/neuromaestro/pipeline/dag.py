@@ -15,6 +15,10 @@ import typer
 from .utils.change_checker import changed_input_counts
 from .utils.output_checker import OutputChecker
 
+# whether a rerun replaces earlier results is up to the task's script, not the pipeline
+MOVE_EARLIER_RESULTS = ("If its script stops or skips when earlier results exist, as afni_proc and the bundled "
+                        "AFNI group scripts do, move them away first.")
+
 @dataclass
 class TaskNode:
     """Task node in DAG"""
@@ -254,7 +258,7 @@ class DAGExecutor:
                 if upstream:
                     typer.echo(f"[resume] {task_name}: an upstream task submits {len(upstream)} subject(s) in this "
                                f"run: {', '.join(sorted(upstream))}. To update the group result with them, run "
-                               "this task without --resume once those jobs finish.")
+                               f"this task without --resume once those jobs finish. {MOVE_EARLIER_RESULTS}")
                 self._report_changed_inputs(db_path, task_name, session, None)
                 return None
             rerun_subjects[task_name] = set(all_subjects)
@@ -268,7 +272,8 @@ class DAGExecutor:
         if rebuilt:
             typer.echo(f"[resume] {task_name}: an upstream task reruns {len(rebuilt)} of the skipped subject(s): "
                        f"{', '.join(rebuilt)}. Their results here may be built from the outputs it replaces. "
-                       "To rerun them, run this task for them without --resume once those jobs finish.")
+                       f"To rerun them, run this task for them without --resume once those jobs finish. "
+                       f"{MOVE_EARLIER_RESULTS}")
         self._report_changed_inputs(db_path, task_name, session, skipped)
         if not pending:
             typer.echo(f"[resume] {task_name}: all subjects complete, skipping task.")
@@ -292,13 +297,14 @@ class DAGExecutor:
         if skipped is None:
             if counts.get(None):
                 typer.echo(f"[resume] {task_name}: {counts[None]} input file(s) changed since the last successful "
-                           "group run. To rerun it, run the task without --resume. check-changes lists the files.")
+                           f"group run. To rerun it, run the task without --resume. {MOVE_EARLIER_RESULTS} "
+                           "check-changes lists the files.")
             return
         changed = [s for s in skipped if counts.get(s)]
         if changed:
             typer.echo(f"[resume] {task_name}: inputs changed since the last successful run of {len(changed)} "
                        f"skipped subject(s): {', '.join(changed)}. To rerun them, pass them to --subjects "
-                       "without --resume. check-changes lists the files.")
+                       f"without --resume. {MOVE_EARLIER_RESULTS} check-changes lists the files.")
 
     def _validate_all_scripts(self, project_config: Optional[Dict]) -> None:
         from pathlib import Path

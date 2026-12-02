@@ -133,6 +133,8 @@ Resume only leaves work out. A subject whose outputs pass is skipped even when a
 
 For each subject it skips, a real run with `--resume` compares the input files that the subject's latest successful job in the database recorded with the disk now, as [`check-changes`](database-commands.md) does. It does not merge the job logs itself, so jobs not yet merged with `merge-logs` are not seen. A line `[resume] N job log(s) of these tasks are not merged into the database yet ...` says when there are any, with the `merge-logs` command to run first. Skipped subjects whose inputs changed are named in a line `[resume] {task}: inputs changed since the last successful run of N skipped subject(s): ...`, and a skipped group task gets a similar line. They are not rerun: pass them to `--subjects` without `--resume` to rerun them. Only modified and missing files are counted. A file of 1 MB or more whose change time or inode alone differs is not, and neither is a file added since, such as a later session of the subject. `check-changes` lists both.
 
+Whether such a rerun replaces the earlier results depends on the task's script, so both kinds of line also say to move them away first when the script stops or skips because they exist. See [Earlier results that block a rerun](../how-to/rerun-subjects.md#earlier-results).
+
 If `{project}_checks.yaml` is missing, `--resume` prints a warning and has no effect: all subjects are submitted.
 
 `--resume` does not filter subjects during `--dry-run`. The dry-run plan and wrappers always include every subject passed to `--subjects`.

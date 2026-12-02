@@ -25,6 +25,17 @@ neuromaestro run \
   --bids-prep rest
 ```
 
+(earlier-results)=
+### Earlier results that block a rerun
+
+A rerun replaces a subject's earlier results only if the task's script does. `afni_proc.py`, which the bundled AFNI tasks use, stops without processing when the subject's results folder already exists, and the bundled AFNI group scripts stop with an error when their output folder is not empty. Move those results out of the output tree before rerunning, for example:
+
+```bash
+mkdir -p /data/old/sub-003
+mv /data/processed/my_study/AFNI_derivatives/sub-003/emomatching_output /data/old/sub-003/
+mv /data/processed/my_study/postprocessing/emomatching /data/old/emomatching_group
+```
+
 ### Finding which subjects failed
 
 Query the job database (run `neuromaestro merge-logs /data/work` first so the latest results are in it):
