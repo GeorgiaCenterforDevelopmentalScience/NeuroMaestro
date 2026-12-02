@@ -163,6 +163,9 @@ class DAGExecutor:
 
         # Resume: initialise OutputChecker once if --resume was requested
         checker = None
+        # what resume reruns upstream is rerun downstream too, since those results were built from it
+        rerun_subjects: Dict[str, Set[str]] = {}
+        rerun_groups: Set[str] = set()
         if resume and checks_config_path:
             prefix = (project_config or {}).get('prefix', 'sub-')
             session = (option_env or {}).get('session', '01')
@@ -202,28 +205,45 @@ class DAGExecutor:
 
             # Resume: filter already-completed subjects
             if checker and not dry_run:
+                upstream_subjects = set().union(*(rerun_subjects.get(dep, set()) for dep in node.dependencies))
+                upstream_reran = bool(upstream_subjects or node.dependencies & rerun_groups)
                 if checker.is_group(task_name):
                     # Group task: single job, all-or-nothing on the group result
                     rows = checker.check_group(task_name)
                     if rows and all(r["status"] == "PASS" for r in rows):
-                        typer.echo(f"[resume] {task_name}: group result complete, skipping task.")
-                        all_job_ids[task_name] = []
-                        node.completed = True
-                        continue
+                        if not upstream_reran:
+                            typer.echo(f"[resume] {task_name}: group result complete, skipping task.")
+                            all_job_ids[task_name] = []
+                            node.completed = True
+                            continue
+                        typer.echo(f"[resume] {task_name}: group result complete, "
+                                   "rerunning it because an upstream task reruns.")
+                    rerun_groups.add(task_name)
                     subjects_str = ','.join(all_subjects)
                 else:
-                    pending = checker.get_pending_subjects(task_name, all_subjects)
-                    if len(pending) < len(all_subjects):
-                        skipped = sorted(set(all_subjects) - set(pending))
+                    own_pending = set(checker.get_pending_subjects(task_name, all_subjects))
+                    pending = [s for s in all_subjects if s in own_pending or s in upstream_subjects]
+                    skipped = [s for s in all_subjects if s not in pending]
+                    inherited = [s for s in pending if s not in own_pending]
+                    if skipped:
                         typer.echo(
                             f"[resume] {task_name}: skipping {len(skipped)} completed subject(s): "
-                            f"{', '.join(skipped)}"
+                            f"{', '.join(sorted(skipped))}"
+                        )
+                    if inherited:
+                        typer.echo(
+                            f"[resume] {task_name}: rerunning {len(inherited)} completed subject(s) "
+                            f"that an upstream task reruns: {', '.join(inherited)}"
                         )
                     if not pending:
                         typer.echo(f"[resume] {task_name}: all subjects complete, skipping task.")
                         all_job_ids[task_name] = []
                         node.completed = True
                         continue
+                    # a task without a check entry reruns everyone, which tells nothing about its results
+                    rerun_subjects[task_name] = (
+                        (own_pending if checker.has_task(task_name) else set()) | upstream_subjects
+                    )
                     subjects_str = ','.join(pending)
             else:
                 subjects_str = ','.join(all_subjects)

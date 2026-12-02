@@ -241,7 +241,7 @@ mriqc_post:
 
 ## Group-Level Tasks: `scope: group`
 
-A task whose output is one group result rather than one result per subject (such as `mriqc_post` or a group statistics step) can set `scope: group`. Its checks then run once instead of once per subject, with `{subject}` filled in as `GROUP`, so group checks should not depend on `{subject}`. Under `--resume` the whole task is skipped when every check passes and is submitted as usual otherwise. In the `check-outputs` CSV its rows carry `GROUP` in the `subject` column.
+A task whose output is one group result rather than one result per subject (such as `mriqc_post` or a group statistics step) can set `scope: group`. Its checks then run once instead of once per subject, with `{subject}` filled in as `GROUP`, so group checks should not depend on `{subject}`. Under `--resume` the whole task is skipped when every check passes and no earlier task in the same run submits jobs, and is submitted as usual otherwise. In the `check-outputs` CSV its rows carry `GROUP` in the `subject` column.
 
 ```yaml
 mriqc_post:
@@ -276,6 +276,8 @@ subject 002 on task rest_preprocess:
   required_files[0]: sub-002*.html  → FAIL (file not found)
   → ANY FAIL → subject is PENDING → included in --resume submission
 ```
+
+A complete subject is still submitted when an earlier task in the same run submits it, see [`run --resume`](../cli-reference/run.md).
 
 If a task has **no entry** in the checks YAML, `get_completed_subjects` returns an empty list (no one is considered complete), so `get_pending_subjects` returns **all subjects**: everyone is treated as pending and the full subject list is submitted. A warning is printed. The resume flag has no effect for that task.
 

@@ -7,6 +7,7 @@ Tests for DAGExecutor.execute() resume mode (dag.py):
   - task with no checks config still runs normally
   - DAG dependency order preserved under resume
     (rest_post waits for rest_preprocess even when recon is skipped)
+  - subjects rerun upstream are rerun downstream, and a complete group task after them reruns
 """
 
 import pytest
@@ -36,7 +37,8 @@ class TestDAGExecutorResume:
 
     def _run_execute(self, requested_tasks, completed_map,
                      checks_config_path="fake_checks.yaml",
-                     group_tasks=(), group_passes=True, group_rows=None):
+                     group_tasks=(), group_passes=True, group_rows=None,
+                     unchecked=(), group_fails=()):
         executor = make_executor()
 
         mock_execute = MagicMock(side_effect=lambda node, **kwargs: [f"job_{node.name}"])
@@ -52,8 +54,9 @@ class TestDAGExecutorResume:
         mock_checker.is_group.side_effect = lambda task_name: task_name in group_tasks
         mock_checker.check_group.side_effect = lambda task_name: (
             group_rows if group_rows is not None
-            else [{"status": "PASS" if group_passes else "FAIL"}]
+            else [{"status": "PASS" if group_passes and task_name not in group_fails else "FAIL"}]
         )
+        mock_checker.has_task.side_effect = lambda task_name: task_name not in unchecked
         mock_checker.warn_missing_configs.return_value = []
 
         with patch(CONFIG_PATH, MOCK_CONFIG), \
@@ -270,6 +273,96 @@ class TestDAGExecutorResume:
         mock_execute.assert_called_once()
         _, kwargs = mock_execute.call_args
         assert set(kwargs["subjects"].split(",")) == set(self.SUBJECTS)
+
+
+def _submitted(mock_execute, task):
+    call = next(c for c in mock_execute.call_args_list if c[0][0].name == task)
+    return call.kwargs["subjects"].split(",")
+
+
+def _submitted_tasks(mock_execute):
+    return [c[0][0].name for c in mock_execute.call_args_list]
+
+
+class TestResumeRerunsDownstream:
+    """What resume reruns in a task is rerun in the tasks after it, whose results were built from it."""
+
+    SUBJECTS = ["001", "002", "003"]
+    _run_execute = TestDAGExecutorResume._run_execute
+
+    def test_subject_rerun_upstream_is_rerun_downstream(self, capsys):
+        _, _, mock_execute, _ = self._run_execute(
+            ["rest_preprocess", "rest_post"],
+            completed_map={"rest_preprocess": ["001", "003"], "rest_post": self.SUBJECTS},
+        )
+        assert _submitted(mock_execute, "rest_post") == ["002"]
+        lines = capsys.readouterr().out.splitlines()
+        assert "[resume] rest_post: skipping 2 completed subject(s): 001, 003" in lines
+        assert "[resume] rest_post: rerunning 1 completed subject(s) that an upstream task reruns: 002" in lines
+
+    def test_downstream_keeps_its_own_pending_subjects_in_order(self, capsys):
+        _, _, mock_execute, _ = self._run_execute(
+            ["rest_preprocess", "rest_post"],
+            completed_map={"rest_preprocess": ["002", "003"], "rest_post": ["001", "002"]},
+        )
+        assert _submitted(mock_execute, "rest_post") == ["001", "003"]
+        assert "[resume] rest_post: rerunning 1 completed subject(s) that an upstream task reruns: 001" \
+            in capsys.readouterr().out.splitlines()
+
+    def test_rerun_carries_through_a_task_in_between(self):
+        executor, _, mock_execute, _ = self._run_execute(
+            ["volume", "cards_preprocess", "cards_postprocess"],
+            completed_map={"volume": ["001", "003"], "cards_preprocess": self.SUBJECTS,
+                           "cards_postprocess": self.SUBJECTS},
+        )
+        # the staged post task waits only on its prep task, so 002 can reach it only through cards_preprocess
+        assert executor.nodes["cards_postprocess"].dependencies == {"cards_preprocess"}
+        assert _submitted(mock_execute, "cards_preprocess") == ["002"]
+        assert _submitted(mock_execute, "cards_postprocess") == ["002"]
+
+    def test_nothing_rerun_upstream_leaves_downstream_skipped(self):
+        _, all_job_ids, mock_execute, _ = self._run_execute(
+            ["rest_preprocess", "rest_post"],
+            completed_map={"rest_preprocess": self.SUBJECTS, "rest_post": self.SUBJECTS},
+        )
+        mock_execute.assert_not_called()
+        assert all_job_ids == {"rest_preprocess": [], "rest_post": []}
+
+    def test_task_without_a_check_entry_passes_nothing_on(self):
+        _, _, mock_execute, _ = self._run_execute(
+            ["rest_preprocess", "rest_post"],
+            completed_map={"rest_post": self.SUBJECTS},
+            unchecked={"rest_preprocess"},
+        )
+        assert _submitted_tasks(mock_execute) == ["rest_preprocess"]
+
+    def test_upstream_rerun_reruns_a_complete_group_task(self, capsys):
+        _, _, mock_execute, _ = self._run_execute(
+            ["rest_preprocess", "rest_post"],
+            completed_map={"rest_preprocess": ["001", "003"]},
+            group_tasks={"rest_post"},
+        )
+        assert _submitted(mock_execute, "rest_post") == self.SUBJECTS
+        assert "[resume] rest_post: group result complete, rerunning it because an upstream task reruns." \
+            in capsys.readouterr().out.splitlines()
+
+    def test_group_rerun_reruns_a_complete_group_task_after_it(self):
+        _, _, mock_execute, _ = self._run_execute(
+            ["rest_preprocess", "rest_post"],
+            completed_map={},
+            group_tasks={"rest_preprocess", "rest_post"},
+            group_fails={"rest_preprocess"},
+        )
+        assert _submitted_tasks(mock_execute) == ["rest_preprocess", "rest_post"]
+
+    def test_group_rerun_names_no_subjects_for_a_per_subject_task_after_it(self):
+        _, _, mock_execute, _ = self._run_execute(
+            ["rest_preprocess", "rest_post"],
+            completed_map={"rest_post": self.SUBJECTS},
+            group_tasks={"rest_preprocess"},
+            group_fails={"rest_preprocess"},
+        )
+        assert _submitted_tasks(mock_execute) == ["rest_preprocess"]
 
 
 class TestResumeChecksTheOutputTree:

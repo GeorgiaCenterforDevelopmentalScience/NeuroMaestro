@@ -264,7 +264,7 @@ For each subject in the full subject list:
   5. Any check FAILS → subject is PENDING → included in array job
 ```
 
-The submitted `--array` range covers only pending subjects. Completed subjects are never resubmitted.
+The submitted `--array` range covers the pending subjects plus the subjects an upstream task of the same run submits because its own checks failed. Tasks run in DAG order, so this carries through every task in between. A group task is submitted when its group check fails or when any upstream task in the run submits jobs. A task without a checks entry submits every subject without passing them on.
 
 If the checks file has no entry for a task, a Python warning is printed and all subjects of that task are submitted:
 
