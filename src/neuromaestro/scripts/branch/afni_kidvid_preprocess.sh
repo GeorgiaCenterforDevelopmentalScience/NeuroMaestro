@@ -85,7 +85,6 @@ afni_proc.py \
 -volreg_tlrc_warp \
 -volreg_compute_tsnr yes \
 -mask_epi_anat yes \
--test_stim_files no \
 -blur_size "${BLUR_SIZE}" \
 -regress_stim_times \
 	"${stimulus_dir}"/${version}_remove_6TRs/negative.1D \
