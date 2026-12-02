@@ -18,9 +18,7 @@ def generate_project_config(project_name: str, output_dir: str = None,
         
         "envir_dir": {
             "container_dir": "",
-            "virtual_envir": "",
             "template_dir": "",
-            "atlas_dir": "",
             "freesurfer_dir": "",
             "config_dir": "",
             "stimulus_dir": ""
