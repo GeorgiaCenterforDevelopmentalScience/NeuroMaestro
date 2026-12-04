@@ -172,9 +172,10 @@ def check_changes(db_path: str, tasks=None, subjects=None, sessions=None) -> Cha
                 report.unrecorded.append(job)
                 continue
             report.checked += 1
+            subject = "GROUP" if _is_group_job(job["job_id"]) else job["subject"]
             for role, set_id in set_ids.items():
                 report.rows.extend(
-                    {"task": job["task_name"], "subject": job["subject"], "session": job["session"],
+                    {"task": job["task_name"], "subject": subject, "session": job["session"],
                      "job_id": job["job_id"], "job_start": job["start_time"], "role": role, **change}
                     for change in _compare_recorded_set(conn, set_id, stat_cache, glob_cache)
                 )

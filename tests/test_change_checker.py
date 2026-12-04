@@ -186,16 +186,16 @@ class TestCheckInputChanges:
         assert _changes(study)[1] == {("001", "metadata", "sub-001_dwi.nii.gz")}
 
     def test_only_the_latest_successful_run_counts(self, study):
-        _run(study, job_id="first")
+        _run(study, job_id="7001_1")
         study.t1.write_bytes(b"version two")
-        _run(study, job_id="second")
+        _run(study, job_id="7002_1")
         study.t1.write_bytes(b"version three!")
-        _run(study, job_id="third", status="FAILED")
+        _run(study, job_id="7003_1", status="FAILED")
         _merge(study)
-        _start_at(study, {"first": 10, "second": 11, "third": 12})
+        _start_at(study, {"7001_1": 10, "7002_1": 11, "7003_1": 12})
         report, changes = _changes(study)
         assert report.checked == 1
-        assert {r["job_id"] for r in report.rows} == {"second"}
+        assert {r["job_id"] for r in report.rows} == {"7002_1"}
         assert changes == {("001", "modified", "sub-001_T1w.nii.gz")}
 
     @staticmethod
@@ -212,13 +212,20 @@ class TestCheckInputChanges:
         (study.bids / "dataset_description.json").write_text('{"Name": "x"}')
         report, changes = _changes(study)
         assert report.checked == 1
-        assert changes == {("002", "modified", "dataset_description.json")}
+        assert {r["job_id"] for r in report.rows} == {"5002"}
+        assert changes == {("GROUP", "modified", "dataset_description.json")}
 
     def test_subject_filter_does_not_bring_back_a_replaced_group_run(self, study):
         self._two_group_runs(study)
         study.t1.write_bytes(b"re-converted")
         report, changes = _changes(study, subjects=["001"])
         assert (report.checked, changes) == (0, set())
+
+    def test_subject_filter_matches_a_group_run_by_its_first_subject(self, study):
+        self._two_group_runs(study)
+        (study.bids / "dataset_description.json").write_text('{"Name": "x"}')
+        report, changes = _changes(study, subjects=["002"])
+        assert changes == {("GROUP", "modified", "dataset_description.json")}
 
     @pytest.mark.parametrize("job_id, group", [("5001", True), ("5000_3", False), ("1234[3].pbs01", False),
                                                ("1234.pbs01", True), ("", False), (None, False)])
@@ -351,11 +358,11 @@ class TestChangedInputCounts:
         assert changed_input_counts(str(study.db), "rest_preprocess", "02") == {}
 
     def test_only_the_latest_successful_run_counts(self, study):
-        _run(study, job_id="first")
+        _run(study, job_id="7001_1")
         study.t1.write_bytes(b"version two")
-        _run(study, job_id="second")
+        _run(study, job_id="7002_1")
         _merge(study)
-        _start_at(study, {"first": 10, "second": 11})
+        _start_at(study, {"7001_1": 10, "7002_1": 11})
         assert changed_input_counts(str(study.db), "rest_preprocess", "01") == {}
 
     def test_a_group_run_is_counted_under_none(self, study):
