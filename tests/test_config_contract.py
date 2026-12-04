@@ -207,6 +207,13 @@ def test_a_check_is_group_scoped_exactly_when_its_task_is_not_an_array(real_conf
         assert ((entry or {}).get("scope") == "group") == (not tasks[name].get("array", False)), name
 
 
+@pytest.mark.parametrize("task", ["stopsignal_postprocess", "workingmemory_postprocess"])
+def test_ds027_ttest_checks_name_every_configured_contrast(task):
+    contrasts = _load_yaml("project_config/ds027_config.yaml")["tasks"][task]["contrasts"]
+    checks = _load_yaml("results_check/ds027_checks.yaml")[task]["required_files"]
+    assert [c["pattern"] for c in checks] == [f"Stats_GroupA_vs_GroupB_{c}+tlrc.HEAD" for c in contrasts]
+
+
 @pytest.mark.parametrize("checks_file", sorted((_PKG / "config" / "results_check").glob("*_checks.yaml")),
                          ids=lambda p: p.name)
 def test_bundled_array_tasks_record_their_own_outputs(real_config, checks_file):

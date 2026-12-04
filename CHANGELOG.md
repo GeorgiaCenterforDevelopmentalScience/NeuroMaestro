@@ -31,6 +31,7 @@
 - The ICA tasks of the template pipeline now find the anatomy and their preprocessing results. Their preprocessing output moves to `AFNI_derivatives`, next to the other AFNI tasks.
 - `check-outputs` checks the MRIQC group report once per run in every bundled setup, not once per subject.
 - Running a bundled AFNI group analysis again no longer reuses earlier results or resampled subject files, which could keep outdated data in the result. It stops instead and asks to move the earlier results away.
+- The ds027 output checks report a group comparison that is missing any of its contrasts, or whose cluster correction did not run.
 
 ---
 ## [1.0.0] – 2026-10-24

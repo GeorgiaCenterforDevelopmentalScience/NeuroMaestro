@@ -106,18 +106,25 @@ emomatching_postprocess:
   output_path: "{work_dir}/postprocessing/emomatching"
   required_files:
     - pattern: "emomatching_group_LMEr+tlrc.HEAD"
+    # written only when the cluster correction step ran
+    - pattern: "clustsim.NN*_bisided.1D"
 
+# one entry per contrast listed in ds027_config.yaml, so a single failed contrast is reported
 stopsignal_postprocess:
   scope: group
   output_path: "{work_dir}/postprocessing/stopsignal"
   required_files:
-    - pattern: "Stats_GroupA_vs_GroupB_*+tlrc.HEAD"
+    - pattern: "Stats_GroupA_vs_GroupB_go+tlrc.HEAD"
+    - pattern: "Stats_GroupA_vs_GroupB_succesful_stop+tlrc.HEAD"
+    - pattern: "Stats_GroupA_vs_GroupB_unsuccesful_stop+tlrc.HEAD"
 
 workingmemory_postprocess:
   scope: group
   output_path: "{work_dir}/postprocessing/workingmemory"
   required_files:
-    - pattern: "Stats_GroupA_vs_GroupB_*+tlrc.HEAD"
+    - pattern: "Stats_GroupA_vs_GroupB_change+tlrc.HEAD"
+    - pattern: "Stats_GroupA_vs_GroupB_nochange+tlrc.HEAD"
+    - pattern: "Stats_GroupA_vs_GroupB_passive+tlrc.HEAD"
 
 # DWI
 
