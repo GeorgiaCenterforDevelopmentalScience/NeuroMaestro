@@ -161,7 +161,8 @@ class TestTheRunSucceeds:
 
     def test_summary_counts_both_jobs(self, dry_run):
         assert "Tasks executed: 2" in dry_run.output
-        assert "Jobs submitted: 2" in dry_run.output
+        assert "Dry run: 2 job(s) prepared, nothing submitted" in dry_run.output
+        assert "Jobs submitted" not in dry_run.output
 
     def test_run_completed(self, dry_run):
         assert "=== Completed ===" in dry_run.output

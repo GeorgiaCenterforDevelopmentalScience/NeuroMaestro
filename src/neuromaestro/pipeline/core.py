@@ -222,11 +222,13 @@ def _print_summary(all_job_ids: dict, dry_run: bool) -> int:
     typer.echo(f"\n=== Summary ===")
     total_jobs = sum(len(job_list) for job_list in all_job_ids.values())
     typer.echo(f"Tasks executed: {len(all_job_ids)}")
+    if dry_run:
+        typer.echo(f"Dry run: {total_jobs} job(s) prepared, nothing submitted")
+        return total_jobs
     typer.echo(f"Jobs submitted: {total_jobs}")
-    if not dry_run:
-        for task_name, job_ids in all_job_ids.items():
-            if job_ids:
-                typer.echo(f"  {task_name}: {', '.join(job_ids)}")
+    for task_name, job_ids in all_job_ids.items():
+        if job_ids:
+            typer.echo(f"  {task_name}: {', '.join(job_ids)}")
     return total_jobs
 
 
