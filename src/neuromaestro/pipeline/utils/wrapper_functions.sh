@@ -324,6 +324,7 @@ execute_script_with_logging() {
         ${fingerprint_dir:+--input-dir "$fingerprint_dir"} \
         --prefix "${PREFIX:-}" \
         --subjects "$fingerprint_subjects" \
+        ${INPUT_FINGERPRINT_PATTERNS:+--input-patterns "$INPUT_FINGERPRINT_PATTERNS"} \
         ${INPUT_FINGERPRINT_PATHS:+--fingerprint-paths "$INPUT_FINGERPRINT_PATHS"} \
         --db-path "$DB_PATH" 2>&1 | tee -a "$LOG_PATH"
     warn_if_failed "${PIPESTATUS[0]}" "log job start"

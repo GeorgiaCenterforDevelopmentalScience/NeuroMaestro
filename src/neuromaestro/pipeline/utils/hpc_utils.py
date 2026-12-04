@@ -32,7 +32,8 @@ WRAPPER_ENV_NAMES = {
     "INPUT_DIR", "OUTPUT_DIR", "WORK_DIR",
     "LOG_DIR", "SUB_LOG_DIR", "LOG_PATH",
     "DB_PATH", "TASK_NAME", "SCRIPT_DIR", "EXECUTION_ID", "ENV_FILE",
-    "INPUT_FINGERPRINT", "INPUT_FINGERPRINT_PATHS", "OUTPUT_FINGERPRINT_SCOPE", "CONTAINER_PATH",
+    "INPUT_FINGERPRINT", "INPUT_FINGERPRINT_PATHS", "INPUT_FINGERPRINT_PATTERNS", "OUTPUT_FINGERPRINT_SCOPE",
+    "CONTAINER_PATH",
 }
 
 
@@ -101,16 +102,21 @@ def _shares_folder(checks: Dict[str, Any], name: str, folder: str) -> bool:
                for other, entry in checks.items())
 
 
-def output_fingerprint_scope(task_config: Dict[str, Any], option_env: Optional[Dict[str, str]],
-                             output_dir: str, is_array: bool) -> Dict[str, Any]:
-    """Where a successful job's outputs are recorded, taken from the task's entry in the project's checks file."""
-    option_env = option_env or {}
+def _load_checks(option_env: Dict[str, str]) -> Dict[str, Any]:
     try:
         with open(checks_config_file(option_env.get("project", "")), encoding="utf-8") as f:
             checks = yaml.safe_load(f) or {}
     except (OSError, RuntimeError, yaml.YAMLError):
-        checks = {}
-    entry = checks.get(task_config.get("name")) if isinstance(checks, dict) else None
+        return {}
+    return checks if isinstance(checks, dict) else {}
+
+
+def output_fingerprint_scope(task_config: Dict[str, Any], option_env: Optional[Dict[str, str]],
+                             output_dir: str, is_array: bool) -> Dict[str, Any]:
+    """Where a successful job's outputs are recorded, taken from the task's entry in the project's checks file."""
+    option_env = option_env or {}
+    checks = _load_checks(option_env)
+    entry = checks.get(task_config.get("name"))
     if not isinstance(entry, dict) or not entry.get("output_path"):
         return {"skip": "no output check entry for this task"}
 
@@ -146,6 +152,26 @@ def output_fingerprint_scope(task_config: Dict[str, Any], option_env: Optional[D
     if not patterns:
         return {"skip": "the task's output check names no subject"}
     return {"root": os.path.abspath(fill(root)), "patterns": list(dict.fromkeys(fill(p) for p in patterns))}
+
+
+def input_fingerprint_patterns(task_config: Dict[str, Any], option_env: Optional[Dict[str, str]],
+                               output_dir: str, input_dir: str) -> Optional[List[str]]:
+    """The input_from task's own folders when other tasks write into the same subject folders, else None."""
+    option_env = option_env or {}
+    upstream = (task_config or {}).get("input_from")
+    checks = _load_checks(option_env)
+    entry = checks.get(upstream) if upstream else None
+    if not isinstance(entry, dict) or not entry.get("output_path"):
+        return None
+    parts = entry["output_path"].rstrip("/").split("/")
+    at = next((i for i, p in enumerate(parts) if "{subject}" in p), len(parts) - 1)
+    # a subfolder of a subject folder that holds other tasks' outputs too, as AFNI_derivatives/sub-01 does
+    if at >= len(parts) - 1 or not _shares_folder(checks, upstream, "/".join(parts[:at + 1])):
+        return None
+    scope = output_fingerprint_scope({"name": upstream}, option_env, output_dir, True)
+    if scope.get("root") != os.path.abspath(input_dir):
+        return None
+    return scope["patterns"]
 
 
 def _ensure_hpc_config() -> dict:
@@ -719,6 +745,7 @@ def submit_slurm_job(
         slurm_args=slurm_args,
         execution_id=execution_id,
         output_scope=output_fingerprint_scope(task_config, option_env, output_dir, bool(is_array_job)),
+        input_patterns=input_fingerprint_patterns(task_config, option_env, output_dir, actual_input_dir),
     )
 
     # Dry run mode
@@ -753,6 +780,7 @@ def create_wrapper_script(
     slurm_args: Optional[List[str]] = None,
     execution_id: Optional[int] = None,
     output_scope: Optional[Dict[str, Any]] = None,
+    input_patterns: Optional[List[str]] = None,
 ) -> Tuple[Path, Dict[str, str]]:
     """Generate minimal wrapper script that calls bash template"""
 
@@ -836,9 +864,12 @@ def create_wrapper_script(
     ]
     if (task_config or {}).get("input_fingerprint") is False:
         basic_paths.append(_export_line("INPUT_FINGERPRINT", "off"))
-    elif fingerprint_paths:
-        # expanded on the compute node, where the job's variables are set
-        basic_paths.append(_export_line("INPUT_FINGERPRINT_PATHS", json.dumps(fingerprint_paths)))
+    else:
+        if input_patterns:
+            basic_paths.append(_export_line("INPUT_FINGERPRINT_PATTERNS", json.dumps(input_patterns)))
+        if fingerprint_paths:
+            # expanded on the compute node, where the job's variables are set
+            basic_paths.append(_export_line("INPUT_FINGERPRINT_PATHS", json.dumps(fingerprint_paths)))
     if output_scope is not None:
         basic_paths.append(_export_line("OUTPUT_FINGERPRINT_SCOPE", json.dumps(output_scope)))
     basic_paths_str = "\n".join(basic_paths)

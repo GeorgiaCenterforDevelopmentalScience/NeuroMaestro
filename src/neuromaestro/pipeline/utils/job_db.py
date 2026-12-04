@@ -327,11 +327,12 @@ def _file_set_event(event, root, patterns, started):
     }
 
 
-def fingerprint_inputs(input_dir, subjects, prefix="", session="", extra_patterns=()):
+def fingerprint_inputs(input_dir, subjects, prefix="", session="", extra_patterns=(), input_patterns=()):
     """The `inputs` event of one job: every file in its input scope with its fingerprint."""
     started = time.monotonic()
     root = os.path.normpath(os.path.abspath(input_dir))
-    patterns = expand_patterns([*DEFAULT_INPUT_PATTERNS, *extra_patterns], subjects, prefix, session)
+    patterns = expand_patterns([*(input_patterns or DEFAULT_INPUT_PATTERNS), *extra_patterns],
+                               subjects, prefix, session)
     return _file_set_event("inputs", root, patterns, started)
 
 
@@ -403,12 +404,13 @@ def _append_fingerprint(json_file, label, build, fallback):
     return event
 
 
-def _append_input_fingerprint(json_file, input_dir, subjects, prefix, session, fingerprint_paths):
+def _append_input_fingerprint(json_file, input_dir, subjects, prefix, session, fingerprint_paths, input_patterns):
     """Append the job's `inputs` event. Failing here is reported but never stops the job."""
     event = _append_fingerprint(
         json_file, "input",
         lambda: fingerprint_inputs(input_dir, subjects, prefix, session,
-                                   json.loads(fingerprint_paths) if fingerprint_paths else []),
+                                   json.loads(fingerprint_paths) if fingerprint_paths else [],
+                                   json.loads(input_patterns) if input_patterns else []),
         {"event": "inputs", "mode": FINGERPRINT_MODE, "root": input_dir})
     if event:
         _report_input_fingerprint(event)
@@ -447,6 +449,7 @@ def log_job_start(
     fingerprint_paths: Optional[str] = None,
     subjects: Optional[str] = None,
     prefix: str = "",
+    input_patterns: Optional[str] = None,
 ):
     """Log job start to JSON file, followed by the fingerprint of the job's input files"""
     try:
@@ -483,7 +486,7 @@ def log_job_start(
     # after the start record, so a failure here cannot cost the job its database entry
     if input_dir:
         _append_input_fingerprint(json_file, input_dir, (subjects or "").split() or [subject],
-                                  prefix, session or "", fingerprint_paths)
+                                  prefix, session or "", fingerprint_paths, input_patterns)
 
 @app.command("log_end")
 @app.command("log_job_end")

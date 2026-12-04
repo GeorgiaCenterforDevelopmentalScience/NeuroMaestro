@@ -225,6 +225,8 @@ Apart from `envir_dir.container_dir`, which `run` requires, the field names unde
 ### Input fingerprints
 Each job records a fingerprint of its input files when it starts on the compute node, so that a file changed in place after the job ran can be found later with [`check-changes`](../cli-reference/database-commands.md). The record covers the subject's folder under the job's `$INPUT_DIR` (`<prefix><subject>/`, or every subject of the job for a group task) and the `*.json` files at the top of `$INPUT_DIR`, which BIDS inheritance applies to every subject. There is nothing to switch on.
 
+When the subject folders under `$INPUT_DIR` also hold other tasks' results, as `AFNI_derivatives/sub-001/` holds one folder per AFNI task, the record covers only the folder the `input_from` task writes there, as its [output check](output-checks.md) names it (`sub-001/emomatching_output` for the emomatching group analysis). A job that starts while those other tasks are still running then does not record their files as its inputs.
+
 For every file the record keeps the size, modification time, change time and inode. Files under 1 MB, such as JSON sidecars, events and timing files, which are the ones most often edited in place, also get a SHA-256 of their content. Larger files, such as images, are not read.
 
 Inputs from outside `$INPUT_DIR` are added per task with `input_fingerprint_paths`, a list of files or folders. A folder is taken whole, and `*` and `**` match as in a shell. `{subject}`, `{prefix}` and `{session}` are filled in as in the output checks, `$VARIABLES` are those of the job (the `envir_dir` paths and the task parameters), and a relative path is taken from `$INPUT_DIR`:

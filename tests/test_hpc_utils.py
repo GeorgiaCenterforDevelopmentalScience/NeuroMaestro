@@ -1347,7 +1347,7 @@ class TestSwitchingConfigDirReloadsHpcConfig:
 class TestInputFingerprintExport:
     """The fingerprint mode and extra paths reach the job as basic-path exports."""
 
-    def _sections(self, tmp_path, scripts_dir, task_extra=None, project_extra=None):
+    def _sections(self, tmp_path, scripts_dir, task_extra=None, project_extra=None, **kwargs):
         from neuromaestro.pipeline.utils.hpc_utils import create_wrapper_script
         with patch(PIPELINE_CONFIG_PATH, MOCK_CONFIG), patch(HPC_CONFIG_PATH, MOCK_HPC_CONFIG):
             _wrapper, sections = create_wrapper_script(
@@ -1356,8 +1356,25 @@ class TestInputFingerprintExport:
                 work_dir=str(tmp_path / "work"), container_dir="/containers",
                 task_config={"name": "t", "profile": "standard", **(task_extra or {})},
                 project_config={**MOCK_PROJECT_CONFIG, **(project_extra or {})},
+                **kwargs,
             )
         return sections
+
+    def test_upstream_folders_are_exported(self, tmp_path, scripts_dir):
+        sections = self._sections(tmp_path, scripts_dir, input_patterns=["sub-{subject}/emomatching_output"])
+        assert ("""export INPUT_FINGERPRINT_PATTERNS='["sub-{subject}/emomatching_output"]'"""
+                in sections["basic_paths"])
+        assert "INPUT_FINGERPRINT_PATTERNS" not in self._sections(tmp_path, scripts_dir)["basic_paths"]
+
+    def test_switched_off_task_exports_no_upstream_folders(self, tmp_path, scripts_dir):
+        sections = self._sections(tmp_path, scripts_dir, task_extra={"input_fingerprint": False},
+                                  input_patterns=["sub-{subject}/emomatching_output"])
+        assert "INPUT_FINGERPRINT_PATTERNS" not in sections["basic_paths"]
+
+    def test_config_key_cannot_shadow_the_upstream_folders(self, tmp_path, scripts_dir):
+        envir = {**MOCK_PROJECT_CONFIG["envir_dir"], "input_fingerprint_patterns": "/x"}
+        with pytest.raises(ValueError, match=r"\$INPUT_FINGERPRINT_PATTERNS"):
+            self._sections(tmp_path, scripts_dir, project_extra={"envir_dir": envir})
 
     def test_switched_off_task_exports_off_and_no_paths(self, tmp_path, scripts_dir):
         sections = self._sections(tmp_path, scripts_dir,
@@ -1529,6 +1546,43 @@ class TestOutputFingerprintScope:
         scope = json.loads(line.split("=", 1)[1].strip("'"))
         assert scope == {"root": os.path.abspath(str(tmp_path / "output" / "AFNI_derivatives")),
                          "patterns": ["sub-{subject}/cards_output"]}
+
+    @pytest.mark.parametrize("shared, input_dir, expected", [
+        (True, "AFNI_derivatives", ["sub-{subject}/cards_output"]),
+        (False, "AFNI_derivatives", None),
+        # the upstream task is outside the run, so the job reads --input
+        (True, "/data/input", None),
+    ])
+    def test_input_patterns_take_the_upstream_folder_only_where_needed(self, tmp_path, shared, input_dir, expected):
+        from neuromaestro.pipeline.utils.hpc_utils import input_fingerprint_patterns
+        entries = {"cards_preprocess": {"output_path": "{work_dir}/AFNI_derivatives/{prefix}{subject}/cards_output"}}
+        if shared:
+            entries["volume"] = {"output_path": "{work_dir}/AFNI_derivatives/{prefix}{subject}/sswarp2"}
+        with patch("neuromaestro.pipeline.utils.hpc_utils.checks_config_file", self._checks(tmp_path, entries)):
+            patterns = input_fingerprint_patterns({"name": "cards_postprocess", "input_from": "cards_preprocess"},
+                                                  {"project": "study", "prefix": "sub-", "session": "01"},
+                                                  self.OUT, os.path.join(self.OUT, input_dir))
+        assert patterns == expected
+
+    def test_submission_exports_the_upstream_folders_of_a_group_task(self, tmp_path, scripts_dir):
+        checks = self._checks(tmp_path, {
+            "cards_preprocess": {"output_path": "{work_dir}/AFNI_derivatives/{prefix}{subject}/cards_output"},
+            "kidvid_preprocess": {"output_path": "{work_dir}/AFNI_derivatives/{prefix}{subject}/kidvid_output"}})
+        project_config = {**MOCK_PROJECT_CONFIG, "scripts_dir": str(scripts_dir)}
+        with patch(PIPELINE_CONFIG_PATH, MOCK_CONFIG), patch(HPC_CONFIG_PATH, MOCK_HPC_CONFIG), \
+             patch("neuromaestro.pipeline.utils.hpc_utils.checks_config_file", checks):
+            from neuromaestro.pipeline.utils.hpc_utils import submit_slurm_job
+            submit_slurm_job(
+                script_name="afni_cards_postprocessing.sh", subjects="001,002", work_dir=str(tmp_path / "work"),
+                task_config={"name": "cards_postprocess", "profile": "standard", "input_from": "cards_preprocess",
+                             "output_pattern": "{base_output}/postprocessing/group/cards"},
+                project_config=project_config, db_path=str(tmp_path / "db" / "pipeline_jobs.db"), dry_run=True,
+                input_dir="/data/input", output_dir=str(tmp_path / "output"), container_dir="/containers",
+                option_env={"project": "study", "prefix": "sub-", "session": "01"},
+                requested_tasks=["cards_preprocess", "cards_postprocess"])
+        [wrapper] = (tmp_path / "work" / "log" / "wrapper").glob("*.sh")
+        line = next(l for l in wrapper.read_text().splitlines() if l.startswith("export INPUT_FINGERPRINT_PATTERNS="))
+        assert json.loads(line.split("=", 1)[1].strip("'")) == ["sub-{subject}/cards_output"]
 
     def test_config_key_cannot_shadow_the_scope(self, tmp_path, scripts_dir):
         from neuromaestro.pipeline.utils.hpc_utils import create_wrapper_script

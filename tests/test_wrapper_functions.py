@@ -261,6 +261,12 @@ class TestFingerprintArguments:
     def test_no_extra_paths_option_without_extra_paths(self, tmp_path):
         assert "--fingerprint-paths" not in self._start_args(tmp_path, INPUT_DIR="/data/bids")
 
+    def test_upstream_folders_reach_log_start(self, tmp_path):
+        patterns = '["sub-{subject}/emomatching_output"]'
+        args = self._start_args(tmp_path, INPUT_DIR="/out/AFNI_derivatives", INPUT_FINGERPRINT_PATTERNS=patterns)
+        assert self._value(args, "--input-patterns") == patterns
+        assert "--input-patterns" not in self._start_args(tmp_path, INPUT_DIR="/data/bids")
+
     def test_switched_off_task_passes_no_input_dir(self, tmp_path):
         args = self._start_args(tmp_path, INPUT_DIR="/data/bids", INPUT_FINGERPRINT="off")
         assert "--input-dir" not in args

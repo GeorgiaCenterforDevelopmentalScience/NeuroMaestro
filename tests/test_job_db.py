@@ -757,6 +757,17 @@ class TestInputFingerprint:
         entry = next(f for f in inputs["files"] if f["path"] == "sub-001/func/big.nii")
         assert ("sha256" in entry) is hashed
 
+    def test_upstream_folders_replace_the_subject_folder(self, tmp_path):
+        afni = tmp_path / "AFNI_derivatives"
+        for rel in ("sub-001/emomatching_output/stats.HEAD", "sub-002/emomatching_output/stats.HEAD",
+                    "sub-001/stopsignal_output/stats.HEAD", "sub-001/sswarp2/anat.nii", "notes.json"):
+            (afni / rel).parent.mkdir(parents=True, exist_ok=True)
+            (afni / rel).write_text("x")
+        _start, inputs = _job_events(self._start(
+            tmp_path, afni, subjects="001 002", input_patterns=json.dumps(["sub-{subject}/emomatching_output"])))
+        assert self._paths(inputs) == {"sub-001/emomatching_output/stats.HEAD",
+                                       "sub-002/emomatching_output/stats.HEAD"}
+
     def test_without_an_input_dir_nothing_is_recorded(self, tmp_path):
         db_path = str(tmp_path / "db" / "pipeline_jobs.db")
         log_job_start("001", "rest", job_id="7_1", db_path=db_path)
@@ -859,6 +870,17 @@ class TestInputFingerprint:
         assert result.exit_code == 0, result.output
         _start, inputs = _job_events(db_path)
         assert {"sub-002/anat/sub-002_T1w.nii.gz", str(stim / "onsets.1D")} <= self._paths(inputs)
+
+    def test_input_patterns_option_reaches_the_fingerprint(self, tmp_path, bids):
+        from typer.testing import CliRunner
+        from neuromaestro.pipeline.utils.job_db import app
+        db_path = str(tmp_path / "db" / "pipeline_jobs.db")
+        result = CliRunner().invoke(app, [
+            "log_start", "001", "rest", "--job-id", "7_1", "--db-path", db_path, "--input-dir", str(bids),
+            "--prefix", "sub-", "--subjects", "001", "--input-patterns", '["{prefix}{subject}/anat"]'])
+        assert result.exit_code == 0, result.output
+        _start, inputs = _job_events(db_path)
+        assert self._paths(inputs) == {"sub-001/anat/sub-001_T1w.nii.gz"}
 
 
 # ---------------------------------------------------------------------------

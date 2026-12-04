@@ -257,6 +257,28 @@ def test_bundled_afni_tasks_record_the_folder_their_script_writes(checks_file):
 
 @pytest.mark.parametrize("checks_file", sorted((_PKG / "config" / "results_check").glob("*_checks.yaml")),
                          ids=lambda p: p.name)
+def test_only_tasks_reading_a_shared_subject_folder_record_just_their_upstream_folder(real_config, checks_file):
+    from neuromaestro.pipeline.utils.hpc_utils import input_fingerprint_patterns
+    tasks = _tasks(real_config)
+    checks = yaml.safe_load(checks_file.read_text(encoding="utf-8")) or {}
+    session = "" if checks_file.name == "ds027_checks.yaml" else "ses-01/"
+    out = os.path.abspath("/out")
+    recorded = {}
+    with patch("neuromaestro.pipeline.utils.hpc_utils.checks_config_file", lambda project: checks_file):
+        for name, task in tasks.items():
+            upstream = tasks.get(task.get("input_from"), {})
+            if "output_pattern" in upstream:
+                patterns = input_fingerprint_patterns(task, {"project": "p", "prefix": "sub-", "session": "01"},
+                                                      out, upstream["output_pattern"].format(base_output=out))
+                if patterns is not None:
+                    recorded[name] = patterns
+    assert recorded == {name: [f"sub-{{subject}}/{session}{_AFNI_FOLDERS[task['input_from']]}"]
+                        for name, task in tasks.items()
+                        if task.get("input_from") in _AFNI_FOLDERS and task["input_from"] in checks}
+
+
+@pytest.mark.parametrize("checks_file", sorted((_PKG / "config" / "results_check").glob("*_checks.yaml")),
+                         ids=lambda p: p.name)
 def test_bundled_mriqc_group_task_records_only_its_group_files(tmp_path, checks_file):
     from neuromaestro.pipeline.utils.hpc_utils import output_fingerprint_scope
     from neuromaestro.pipeline.utils.job_db import collect_files
