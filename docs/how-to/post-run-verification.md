@@ -237,7 +237,7 @@ The report is organised by session. Each session gets its own section in the nav
 | **Subject × Task Status** *(per session)* | Colour-coded table — green = SUCCESS, red = FAILED, grey = not run |
 | **Run History** *(per session)* | Collapsed. Task × Run colour-block matrix (worst-case status per task per run). Only shown when more than one run exists |
 | **Failed Jobs** *(per session)* | Collapsed per task: subject, exit code, start time, stdout snippet |
-| **Reported SUCCESS but Output Check Failed** *(per session)* | Cross-references the two verification layers: jobs the database records as `SUCCESS` whose output checks nevertheless failed. This is the silent-failure list described above. Lists task, subject, check type, pattern, and the failure reason |
+| **Reported SUCCESS but Output Check Failed** *(per session)* | Cross-references the two verification layers: jobs the database records as `SUCCESS` whose output checks nevertheless failed. This is the silent-failure list described above. Lists task, subject (`GROUP` for a group task, judged by its latest run), check type, pattern, and the failure reason |
 | **Output Validation** *(per session)* | Compact colour-block matrix (rows = check type grouped by task, columns = subjects). Only shown when check-results data is available. Failed checks expandable in a detail table below |
 | **Environment & Reproducibility** *(per session)* | Collapsed. The SLURM command, modules, env vars, and execute command from the latest wrapper script for each task |
 

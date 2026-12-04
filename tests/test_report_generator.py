@@ -741,6 +741,35 @@ class TestSuspiciousJobs:
         ])
         assert compute_suspicious_jobs(self.JOB_STATUS, df) == []
 
+    @staticmethod
+    def _group_job(subject, status, start):
+        return {"subject": subject, "task_name": "group_stats", "session": "01",
+                "status": status, "duration_hours": 0.1, "start_time": start}
+
+    GROUP_FAIL = {"task": "group_stats", "subject": "GROUP", "session": "01",
+                  "check_type": "required_files", "pattern": "stats+tlrc.HEAD", "status": "FAIL: file not found"}
+
+    def test_group_job_logged_under_its_first_subject_is_flagged_as_group(self):
+        jobs = [self._group_job("001", "SUCCESS", "2024-01-02T10:00:00")]
+        out = compute_suspicious_jobs(jobs, self._checks([self.GROUP_FAIL]))
+        assert [(r["task"], r["subject"]) for r in out] == [("group_stats", "GROUP")]
+
+    def test_only_the_latest_group_run_counts(self):
+        # an earlier run started with 002, the latest one with 001
+        succeeded_last = [self._group_job("002", "FAILED", "2024-01-01T10:00:00"),
+                          self._group_job("001", "SUCCESS", "2024-01-02T10:00:00")]
+        failed_last = [self._group_job("002", "SUCCESS", "2024-01-01T10:00:00"),
+                       self._group_job("001", "FAILED", "2024-01-02T10:00:00")]
+        assert len(compute_suspicious_jobs(succeeded_last, self._checks([self.GROUP_FAIL]))) == 1
+        assert compute_suspicious_jobs(failed_last, self._checks([self.GROUP_FAIL])) == []
+
+    def test_group_task_never_run_is_not_flagged(self):
+        assert compute_suspicious_jobs(self.JOB_STATUS, self._checks([self.GROUP_FAIL])) == []
+
+    def test_passing_group_check_is_not_flagged(self):
+        jobs = [self._group_job("001", "SUCCESS", "2024-01-02T10:00:00")]
+        assert compute_suspicious_jobs(jobs, self._checks([{**self.GROUP_FAIL, "status": "PASS"}])) == []
+
     def test_empty_check_df_returns_empty(self):
         assert compute_suspicious_jobs(self.JOB_STATUS, pd.DataFrame()) == []
 

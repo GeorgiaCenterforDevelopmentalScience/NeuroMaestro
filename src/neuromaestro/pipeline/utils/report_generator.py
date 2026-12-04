@@ -249,11 +249,19 @@ def compute_suspicious_jobs(job_status: list, check_df=None) -> list:
     if not {"task", "subject", "status"} <= set(check_df.columns):
         return []
 
-    succeeded = {
-        (str(j.get("subject")), str(j.get("task_name")))
-        for j in job_status
-        if str(j.get("status") or "").upper() == "SUCCESS"
-    }
+    def is_success(job):
+        return str(job.get("status") or "").upper() == "SUCCESS"
+
+    succeeded = {(str(j.get("subject")), str(j.get("task_name"))) for j in job_status if is_success(j)}
+    # a group job is logged under its run's first subject, its checks under GROUP: the task's latest job counts
+    group_tasks = set(check_df.loc[check_df["subject"].astype(str) == "GROUP", "task"].astype(str))
+    latest_group = {}
+    for j in job_status:
+        task = str(j.get("task_name"))
+        newest = str(latest_group.get(task, {}).get("start_time") or "")
+        if task in group_tasks and str(j.get("start_time") or "") >= newest:
+            latest_group[task] = j
+    succeeded |= {("GROUP", task) for task, j in latest_group.items() if is_success(j)}
     if not succeeded:
         return []
 
