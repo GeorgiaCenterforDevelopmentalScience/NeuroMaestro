@@ -168,7 +168,7 @@ Each changed file is reported with its role, `input` or `output`, and one of:
 | Change | Meaning |
 |--------|---------|
 | `modified` | Its size or modification time differs from the record, or it is under 1 MB and its content differs |
-| `metadata` | Only its change time or inode differs, and it is 1 MB or larger. The content may be the same, for example after `chmod`, a copy that kept the timestamps, or a restore from backup. A smaller file is compared by content instead and listed only if that differs |
+| `metadata` | Only its change time or inode differs, and it is 1 MB or larger. A change time no later than the modification time is not counted, since it dates from the last write, before the job recorded the file. The content may be the same, for example after `chmod`, a copy that kept the timestamps, or a restore from backup. A smaller file is compared by content instead and listed only if that differs |
 | `missing` | It was recorded but is gone |
 | `added` | It matches the job's recorded paths now but was not there when the job ran, such as a new run or a new session |
 

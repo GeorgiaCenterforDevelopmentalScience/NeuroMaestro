@@ -82,8 +82,10 @@ def classify(recorded: dict, current: Optional[os.stat_result]) -> Optional[str]
     if (recorded["size"] != current.st_size
             or recorded["mtime_ns"] // _NS != current.st_mtime_ns // _NS):
         return "modified"
-    if (recorded["ctime_ns"] // _NS != current.st_ctime_ns // _NS
-            or str(recorded["inode"]) != str(current.st_ino)):
+    # a change time no later than the unchanged mtime dates from the last write, which preceded the record
+    ctime_changed = (recorded["ctime_ns"] // _NS != current.st_ctime_ns // _NS
+                     and current.st_ctime_ns // _NS > current.st_mtime_ns // _NS)
+    if ctime_changed or str(recorded["inode"]) != str(current.st_ino):
         return "metadata"
     return None
 

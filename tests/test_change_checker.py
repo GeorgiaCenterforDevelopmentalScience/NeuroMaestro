@@ -58,6 +58,12 @@ class TestClassify:
     def test_only_ctime_is_metadata(self):
         assert classify(RECORDED, _current(ctime_ns=230 * NS)) == "metadata"
 
+    def test_a_ctime_no_later_than_the_unchanged_mtime_is_not_a_change(self):
+        recorded = {**RECORDED, "ctime_ns": 98 * NS}
+        assert classify(recorded, _current(ctime_ns=100 * NS + 7)) is None
+        assert classify(recorded, _current(ctime_ns=101 * NS)) == "metadata"
+        assert classify(recorded, _current(ctime_ns=100 * NS, ino=78)) == "metadata"
+
     def test_only_inode_is_metadata(self):
         assert classify(RECORDED, _current(ino=78)) == "metadata"
 
