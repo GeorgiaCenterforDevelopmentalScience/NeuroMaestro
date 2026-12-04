@@ -95,7 +95,7 @@ neuromaestro init /path/to/ds027_study
 | `envir_dir.stimulus_dir` | a site path | Timing files generated in Step 3 |
 | `envir_dir.participants_file` | a site path | `$BIDS_DIR/participants.tsv` from Step 1. The `stopsignal` and `workingmemory` group comparisons split the submitted participants by its `education_category` column, `academic` against `applied`, and skip anyone in neither |
 | `envir_dir.stage_dir` | `/tmp` | A disk local to each compute node, where the container images are copied before a job runs. `/tmp` works on most clusters. Delete the line to run the images from `container_dir` directly. See [Staging container images](../configuration/project-config.md#stage-dir) |
-| `global_python` | a site path | The second line activates the Python environment used for job logging on the compute nodes. Point it at a Python 3.11 or newer environment with `typer`, such as the one NeuroMaestro is installed in. See [`global_python`](../configuration/project-config.md#global-python) |
+| `global_python` | a site path | The second line activates the Python environment used for job logging on the compute nodes. Point it at a Python 3.11 or newer environment with `typer`, such as the one NeuroMaestro is installed in. Depending on your site, AFNI's Python tools may run in this environment too: if it lacks `matplotlib`, the AFNI QC pages fall back to a simpler style. See [`global_python`](../configuration/project-config.md#global-python) |
 
 The `global_python` and `modules` blocks use Lmod module names from the original cluster (`ml AFNI/24.3.06-foss-2023a` and similar). Substitute the module names your site actually provides. See [Project Config Guide](../configuration/project-config.md).
 
@@ -226,12 +226,12 @@ These are the numbers from the original run. They depend on tool versions and cl
 | `0010` | No emomatching and no resting-state run in the raw data |
 | `0007`, `0008`, `0014`, `0015` | fMRIPrep failure |
 | `0005` | MRIQC failure |
-| `0002` | Silent failure, see below |
+| `0002` | No timing file for one stop-signal condition, see below |
 | `0004` | False positive, see below |
 
 Two results are worth understanding before you read your own report:
 
-**`0002` is a silent failure.** This participant inhibited every stop trial, so the `unsuccesful_stop` condition had zero events and no timing file was written for it. AFNI's own check for missing stimulus files was disabled in the script, and the job's exit status came from the last command in the pipeline rather than from the step that failed. The database therefore recorded SUCCESS. Only `check-outputs` caught it. This is the case the paper uses to argue that job status and output verification answer different questions.
+**`0002` has no timing file for one condition.** This participant inhibited every stop trial, so the `unsuccesful_stop` condition had zero events and no timing file was written for it. `afni_proc.py` checks the timing files before it writes the processing script, so the `stopsignal_preprocess` job stops there, the database records it as FAILED, and the job log names the missing file.
 
 **`0004` `rest_post` is a false positive.** XCP-D succeeded, but its report HTML came in at 20 KB against a 50 KB minimum in `ds027_checks.yaml`, so the check failed on a file size threshold rather than on a real problem. HTML size thresholds are a weak signal. Completeness judgements should rest on the data files.
 
