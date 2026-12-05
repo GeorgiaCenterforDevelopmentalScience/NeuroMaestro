@@ -38,6 +38,15 @@ def get_report_data(db_path: str, project_name: str, session: Optional[str]) -> 
     meta_row = conn.execute(meta_sql, meta_params).fetchone()
     metadata = dict(meta_row) if meta_row else {}
 
+    # SELECT * so a database created before the version column still reads
+    versions: list = []
+    for row in conn.execute("SELECT * FROM pipeline_executions WHERE project_name = ?" + sess_filter_eq
+                            + " ORDER BY execution_time", meta_params):
+        row = dict(row)
+        if row.get("neuromaestro_version") and not row.get("dry_run") and row["neuromaestro_version"] not in versions:
+            versions.append(row["neuromaestro_version"])
+    metadata["neuromaestro_versions"] = versions
+
     subj_sql = ("SELECT subjects FROM pipeline_executions WHERE project_name = ?"
                 + sess_filter_eq)
     subj_rows = conn.execute(subj_sql, [project_name] + sess_params).fetchall()

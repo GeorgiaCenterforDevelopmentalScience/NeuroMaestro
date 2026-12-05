@@ -48,7 +48,7 @@ Every significant event is written as a JSON line (JSONL) with `fsync()` to surv
 
 | Event | Written by | Trigger | Key fields |
 |-------|-----------|---------|-----------|
-| `pipeline_start` | Python (submit host) | `neuromaestro run` begins | command line, subjects, tasks, dry_run |
+| `pipeline_start` | Python (submit host) | `neuromaestro run` begins | command line, subjects, tasks, dry_run, NeuroMaestro version |
 | `pipeline_update` | Python (submit host) | All tasks submitted | status (COMPLETED/FAILED), total_jobs |
 | `wrapper_script` | Python (submit host) | Immediately after `sbatch` | task_name, job_id, full wrapper content split by section |
 | `start` | Bash → Python CLI (compute node) | Subject begins executing | subject, task, job_id, node |
@@ -100,7 +100,8 @@ CREATE TABLE pipeline_executions (
     dry_run        BOOLEAN,
     total_jobs     INTEGER,
     status         TEXT,       -- RUNNING / COMPLETED / FAILED
-    error_msg      TEXT
+    error_msg      TEXT,
+    neuromaestro_version TEXT  -- version that submitted the run
 );
 
 -- One row per script execution (stdout/stderr captured)

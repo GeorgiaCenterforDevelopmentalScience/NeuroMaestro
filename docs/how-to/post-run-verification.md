@@ -232,7 +232,7 @@ The report is organised by session. Each session gets its own section in the nav
 
 | Section | Description |
 |---------|-------------|
-| **Header** | Project, session, generation time, last run time, input/output/work paths, full command line |
+| **Header** | Project, session, generation time, last run time, input/output/work paths, the NeuroMaestro versions of the runs it covers, full command line |
 | **Task Completion** *(per session)* | Table: each task's completed / failed / not-run counts, completion %, average runtime (mean ± std), last run date |
 | **Subject × Task Status** *(per session)* | Colour-coded table — green = SUCCESS, red = FAILED, grey = not run |
 | **Run History** *(per session)* | Collapsed. Task × Run colour-block matrix (worst-case status per task per run). Only shown when more than one run exists |

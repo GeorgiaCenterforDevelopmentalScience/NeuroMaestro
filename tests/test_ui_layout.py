@@ -350,6 +350,11 @@ class TestReportHtml:
     def _dots(html):
         return re.findall(r'<span class="dot dot-(ok|fail|notrun)"></span>', html)
 
+    def test_header_names_the_neuromaestro_versions(self):
+        html = self._minimal_html(metadata={"neuromaestro_versions": ["1.1.0", "1.1.1"]})
+        assert '<span class="meta-label">NeuroMaestro</span><span class="meta-val">1.1.0, 1.1.1</span>' in html
+        assert '<span class="meta-label">NeuroMaestro</span>' not in self._minimal_html()
+
     def test_renders_with_session(self):
         html = self._minimal_html(session="01")
         assert "Session: <strong>01</strong>" in html

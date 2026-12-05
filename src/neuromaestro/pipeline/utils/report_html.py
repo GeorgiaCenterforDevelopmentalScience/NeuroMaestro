@@ -526,6 +526,14 @@ def render_html(
             f'<span class="meta-val">{_e(last_exec)}</span>'
             f'</div>'
         )
+    versions = metadata.get('neuromaestro_versions') or []
+    if versions:
+        meta_items.append(
+            f'<div class="meta-item">'
+            f'<span class="meta-label">NeuroMaestro</span>'
+            f'<span class="meta-val">{_e(", ".join(versions))}</span>'
+            f'</div>'
+        )
     cmd_line = metadata.get('command_line', '')
     if cmd_line:
         meta_items.append(

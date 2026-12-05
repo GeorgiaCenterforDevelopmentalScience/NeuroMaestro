@@ -16,6 +16,7 @@ test_root = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(test_root / "src"))
 
 from neuromaestro.pipeline.utils.merge_logs_create_db import merge_json_to_db, rebuild_db, merge_once
+from neuromaestro.pipeline.utils.job_db import package_version
 
 
 @pytest.fixture
@@ -1083,6 +1084,7 @@ class TestProducersToRows:
             "input_dir": "/in", "output_dir": "/out", "work_dir": "/work",
             "subjects": "001,002", "requested_tasks": "unzip,recon", "dry_run": 0,
             "total_jobs": 2, "status": "FAILED", "error_msg": "sbatch rejected",
+            "neuromaestro_version": package_version(),
         }
 
     def test_execution_without_an_update_stays_running(self, db):

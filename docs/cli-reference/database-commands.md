@@ -296,6 +296,7 @@ The job tracking SQLite database (by default `{--work}/database/pipeline_jobs.db
 | `total_jobs` | INTEGER | Number of SLURM submissions (one per task script, an array job counts once) |
 | `status` | TEXT | `RUNNING`, `COMPLETED`, `FAILED` |
 | `error_msg` | TEXT | Error message if submission failed |
+| `neuromaestro_version` | TEXT | Version of NeuroMaestro that submitted the run |
 
 ### `command_outputs` — captured stdout/stderr
 

@@ -123,14 +123,15 @@ def _merge_pipeline(task_dir, conn, job_ids=None, archive=True):
                     INSERT INTO pipeline_executions
                     (execution_id, execution_time, command_line, project_name, session,
                      input_dir, output_dir, work_dir, subjects, requested_tasks, dry_run,
-                     total_jobs, status, error_msg)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     total_jobs, status, error_msg, neuromaestro_version)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ''', (r.get("execution_id"), r.get("timestamp"), r.get("command_line"),
                       r.get("project_name"), r.get("session"), r.get("input_dir"),
                       r.get("output_dir"), r.get("work_dir"), r.get("subjects"),
                       r.get("requested_tasks"), r.get("dry_run"),
                       u.get("total_jobs", r.get("total_jobs")),
-                      u.get("status", r.get("status")), u.get("error_msg")))
+                      u.get("status", r.get("status")), u.get("error_msg"),
+                      r.get("neuromaestro_version")))
                 conn.commit()
 
                 if archive:

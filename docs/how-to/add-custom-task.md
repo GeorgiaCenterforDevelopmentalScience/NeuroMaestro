@@ -96,7 +96,7 @@ Your project config (step 3) lists task parameters like `remove_TRs: 4`. The pip
 
 Internal keys (`name`, `environ`, `scripts`, `input_from`, `profile`, `array`, `output_pattern`) are **not** exported — they are consumed by the pipeline itself.
 
-The job log lists the input, output and work directories and every exported config value before your script starts, so the script does not need to echo them.
+The job log lists the input, output and work directories and every exported config value before your script starts, so the script does not need to echo them. It also names the NeuroMaestro and Python versions the job ran with.
 
 :::{important}
 If you are editing on Windows, convert line endings before pushing to HPC:

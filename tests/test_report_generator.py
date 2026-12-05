@@ -298,6 +298,32 @@ class TestGetReportData:
         # execution_id 1002 is more recent (2024-01-02 > 2024-01-01)
         assert data["metadata"].get("execution_id") == 1002
 
+    def test_versions_of_the_real_runs_oldest_first(self, tmp_path):
+        db_path = _make_db(tmp_path)
+        conn = sqlite3.connect(db_path)
+        conn.execute("UPDATE pipeline_executions SET neuromaestro_version = '1.1.0' WHERE execution_id = 1001")
+        conn.execute("UPDATE pipeline_executions SET neuromaestro_version = '1.1.1' WHERE execution_id = 1002")
+        for eid, dry, day in [(1003, 1, "03"), (1004, 0, "04")]:
+            conn.execute("INSERT INTO pipeline_executions (execution_id, project_name, session, dry_run, "
+                         "execution_time, neuromaestro_version) VALUES (?, 'proj', '01', ?, ?, ?)",
+                         (eid, dry, f"2024-01-{day} 09:00:00", "9.9.9" if dry else "1.1.1"))
+        conn.commit()
+        conn.close()
+        with patch(TASK_ORDER_PATH, _mock_task_order):
+            data = get_report_data(db_path, "proj", "01")
+        assert data["metadata"]["neuromaestro_versions"] == ["1.1.0", "1.1.1"]
+
+    def test_a_database_from_before_the_version_column_still_reads(self, tmp_path):
+        db_path = _make_db(tmp_path)
+        conn = sqlite3.connect(db_path)
+        conn.execute("ALTER TABLE pipeline_executions DROP COLUMN neuromaestro_version")
+        conn.commit()
+        conn.close()
+        with patch(TASK_ORDER_PATH, _mock_task_order):
+            data = get_report_data(db_path, "proj", "01")
+        assert data["metadata"]["neuromaestro_versions"] == []
+        assert data["metadata"]["execution_id"] == 1002
+
     def test_job_status_returns_records(self, tmp_path):
         db_path = _make_db(tmp_path)
         with patch(TASK_ORDER_PATH, _mock_task_order):

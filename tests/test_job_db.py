@@ -15,7 +15,9 @@ Tests for pipeline/utils/job_db.py:
 
 import hashlib
 import importlib
+import importlib.metadata
 import json
+import platform
 import os
 import sqlite3
 import sys
@@ -36,6 +38,7 @@ from neuromaestro.pipeline.utils.job_db import (
     query_jobs,
     expand_patterns,
 )
+from neuromaestro.pipeline.utils import job_db
 
 
 # ---------------------------------------------------------------------------
@@ -125,6 +128,29 @@ class TestLogJobStart:
         json_dir = tmp_path / "db" / "json" / "recon"
         files = list(json_dir.glob("42_*.jsonl"))
         assert len(files) == 1
+
+    def test_log_names_the_versions_the_job_runs_with(self, tmp_path, capsys):
+        log_job_start("001", "recon", job_id="42", db_path=str(tmp_path / "db" / "pipeline_jobs.db"))
+        expected = f"NeuroMaestro {job_db.package_version()}, Python {platform.python_version()}"
+        assert expected in capsys.readouterr().out.splitlines()
+
+
+class TestPackageVersion:
+
+    @staticmethod
+    def _place_module_in(monkeypatch, site):
+        monkeypatch.setattr(job_db, "__file__", str(site / "neuromaestro" / "pipeline" / "utils" / "job_db.py"))
+
+    def test_reads_the_distribution_installed_beside_this_file(self, tmp_path, monkeypatch):
+        dist = tmp_path / "site-packages" / "neuromaestro-9.9.9.dist-info"
+        dist.mkdir(parents=True)
+        (dist / "METADATA").write_text("Metadata-Version: 2.1\nName: neuromaestro\nVersion: 9.9.9\n")
+        self._place_module_in(monkeypatch, tmp_path / "site-packages")
+        assert job_db.package_version() == "9.9.9"
+
+    def test_falls_back_to_the_installation_the_interpreter_finds(self, tmp_path, monkeypatch):
+        self._place_module_in(monkeypatch, tmp_path / "src")
+        assert job_db.package_version() == importlib.metadata.version("neuromaestro")
 
 
 # ---------------------------------------------------------------------------
@@ -271,6 +297,7 @@ class TestLogPipelineExecution:
         ]
         start = next(r for r in records if r["event"] == "pipeline_start")
         assert start["subjects"] == "001,002,003"
+        assert start["neuromaestro_version"] == job_db.package_version()
 
     def test_subjects_string_preserved(self, tmp_path):
         db_path = str(tmp_path / "db" / "pipeline_jobs.db")

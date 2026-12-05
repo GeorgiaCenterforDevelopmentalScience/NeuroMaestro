@@ -14,6 +14,7 @@
 - `check-changes` compares small files by content, so a copy or restore that left them unchanged is not listed.
 - `--resume` names the skipped subjects whose input files changed since their last successful run.
 - `--resume` names the skipped subjects of a later step that an earlier step of the same run reruns.
+- Each run records the NeuroMaestro version that submitted it, and the report shows it. Each job log names the NeuroMaestro and Python versions the job ran with.
 
 ### Changed
 - Python 3.11 or newer is required, since Python 3.10 is no longer maintained.

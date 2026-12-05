@@ -5,14 +5,28 @@ from datetime import datetime
 import fnmatch
 import glob
 import hashlib
+import importlib.metadata
 import os
 import json
+import platform
 import time
 from typing import Optional
 from pathlib import Path
 import typer
 
 app = typer.Typer(help="Task database management tool")
+
+
+def package_version() -> str:
+    """Version of the installed NeuroMaestro this file belongs to, even when another environment's Python runs it."""
+    site_dir = str(Path(__file__).resolve().parents[3])
+    for dist in importlib.metadata.distributions(name="neuromaestro", path=[site_dir]):
+        return dist.version
+    try:
+        return importlib.metadata.version("neuromaestro")
+    except importlib.metadata.PackageNotFoundError:
+        return "unknown"
+
 
 def ensure_db_dir(db_path: str):
     """Ensure database directory exists"""
@@ -60,7 +74,8 @@ def ensure_table_exists(conn, table_name: str):
                 dry_run BOOLEAN,
                 total_jobs INTEGER,
                 status TEXT DEFAULT 'RUNNING',
-                error_msg TEXT
+                error_msg TEXT,
+                neuromaestro_version TEXT
             )
         ''')
     elif table_name == "command_outputs":
@@ -479,6 +494,7 @@ def log_job_start(
             os.fsync(f.fileno())
         
         typer.echo(f"Job started: {subject} - {task_name} (session: {session})")
+        typer.echo(f"NeuroMaestro {package_version()}, Python {platform.python_version()}")
     except Exception as e:
         typer.echo(f"Error logging job start: {e}", err=True)
         raise typer.Exit(1)
@@ -604,7 +620,8 @@ def log_pipeline_execution(
             "requested_tasks": tasks_str,
             "dry_run": dry_run,
             "total_jobs": total_jobs,
-            "status": "RUNNING"
+            "status": "RUNNING",
+            "neuromaestro_version": package_version(),
         }
         
         # Write to JSON
