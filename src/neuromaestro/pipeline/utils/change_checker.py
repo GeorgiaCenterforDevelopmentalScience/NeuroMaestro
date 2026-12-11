@@ -4,6 +4,7 @@ import csv
 import json
 import os
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -12,6 +13,9 @@ from typing import Dict, List, Optional, Sequence
 from .job_db import collect_files, file_sha256
 
 _NS = 10 ** 9
+
+_THREADS = 16
+_CHUNK = 500
 
 ROLES = ("input", "output")
 
@@ -98,13 +102,43 @@ def settle_by_content(path: str, recorded: dict) -> Optional[str]:
         return "metadata"
 
 
+def _stat_or_none(path: str) -> Optional[os.stat_result]:
+    try:
+        return os.stat(path)
+    except OSError:
+        return None
+
+
+def _stat_many(paths: List[str]) -> List[Optional[os.stat_result]]:
+    return [_stat_or_none(path) for path in paths]
+
+
 def _stat(path: str, cache: dict) -> Optional[os.stat_result]:
     if path not in cache:
-        try:
-            cache[path] = os.stat(path)
-        except OSError:
-            cache[path] = None
+        cache[path] = _stat_or_none(path)
     return cache[path]
+
+
+def _prefetch(conn, set_ids: List[int]) -> tuple:
+    """Stat and glob caches for the sets, filled in parallel since a network filesystem answers many calls at once."""
+    keys, paths = set(), set()
+    for set_id in set_ids:
+        root, patterns = conn.execute("SELECT root, patterns FROM job_file_sets WHERE id = ?", (set_id,)).fetchone()
+        keys.add((root, tuple(json.loads(patterns or "[]"))))
+        paths.update(os.path.normpath(os.path.join(root, row[0]))
+                     for row in conn.execute("SELECT path FROM job_files WHERE set_id = ?", (set_id,)))
+    keys = list(keys)
+    with ThreadPoolExecutor(_THREADS) as pool:
+        glob_cache = dict(zip(keys, pool.map(lambda key: collect_files(key[0], list(key[1]))[0], keys)))
+        for files in glob_cache.values():
+            paths.update(files)
+        paths = list(paths)
+        # chunks, so that a few hundred thousand files do not each hold a future
+        chunks = [paths[i:i + _CHUNK] for i in range(0, len(paths), _CHUNK)]
+        stat_cache = {}
+        for chunk, stats in zip(chunks, pool.map(_stat_many, chunks)):
+            stat_cache.update(zip(chunk, stats))
+    return stat_cache, glob_cache
 
 
 def _timestamp(ns: Optional[int]) -> Optional[str]:
@@ -166,9 +200,10 @@ def check_changes(db_path: str, tasks=None, subjects=None, sessions=None) -> Cha
         if not _has_file_sets(conn):
             return ChangeReport(has_records=False)
         report = ChangeReport(has_records=True)
-        stat_cache: dict = {}
-        glob_cache: dict = {}
-        for job in latest_successful_jobs(conn, tasks, subjects, sessions):
+        jobs = latest_successful_jobs(conn, tasks, subjects, sessions)
+        stat_cache, glob_cache = _prefetch(conn, [job[f"{role}_set_id"] for job in jobs for role in ROLES
+                                                  if job[f"{role}_set_id"] is not None])
+        for job in jobs:
             set_ids = {role: job[f"{role}_set_id"] for role in ROLES if job[f"{role}_set_id"] is not None}
             if not set_ids:
                 report.unrecorded.append(job)
@@ -194,11 +229,10 @@ def changed_input_counts(db_path: str, task: str, session: str,
         if not _has_file_sets(conn):
             return {}
         counts: Dict[Optional[str], int] = {}
-        stat_cache: dict = {}
-        glob_cache: dict = {}
-        for job in latest_successful_jobs(conn, [task], subjects, [session]):
-            if job["input_set_id"] is None:
-                continue
+        jobs = [job for job in latest_successful_jobs(conn, [task], subjects, [session])
+                if job["input_set_id"] is not None]
+        stat_cache, glob_cache = _prefetch(conn, [job["input_set_id"] for job in jobs])
+        for job in jobs:
             changes = _compare_recorded_set(conn, job["input_set_id"], stat_cache, glob_cache)
             # added files are mostly a later session or a sibling task's output, which check-changes still lists
             n = sum(1 for change in changes if change["change"] in ("modified", "missing"))

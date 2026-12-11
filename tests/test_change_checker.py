@@ -118,6 +118,21 @@ def _old_database(path):
     conn.close()
 
 
+@pytest.fixture
+def no_stat_after_prefetch(monkeypatch):
+    """Fails the test if the comparison stats a file the parallel prefetch left out."""
+    real = change_checker._prefetch
+
+    def prefetch_then_forbid(*args):
+        caches = real(*args)
+
+        def forbidden(path):
+            raise AssertionError(f"stat after the prefetch: {path}")
+        monkeypatch.setattr(change_checker, "_stat_or_none", forbidden)
+        return caches
+    monkeypatch.setattr(change_checker, "_prefetch", prefetch_then_forbid)
+
+
 class TestCheckInputChanges:
 
     def test_unchanged_inputs_report_nothing(self, study):
@@ -143,6 +158,17 @@ class TestCheckInputChanges:
         _merge(study)
         (study.t1.parent / "sub-001_T2w.nii.gz").write_bytes(b"t2")
         assert _changes(study)[1] == {("001", "added", "sub-001_T2w.nii.gz")}
+
+    def test_every_file_compared_was_stat_ed_by_the_prefetch(self, study, no_stat_after_prefetch):
+        _run(study, "001")
+        _run(study, "002")
+        _merge(study)
+        study.t1.write_bytes(b"re-converted")
+        (study.bids / "sub-002" / "anat" / "sub-002_T1w.nii.gz").unlink()
+        (study.t1.parent / "sub-001_T2w.nii.gz").write_bytes(b"t2")
+        assert _changes(study)[1] == {("001", "modified", "sub-001_T1w.nii.gz"),
+                                      ("002", "missing", "sub-002_T1w.nii.gz"),
+                                      ("001", "added", "sub-001_T2w.nii.gz")}
 
     def test_new_dataset_sidecar_concerns_every_job(self, study):
         _run(study, "001")
@@ -310,6 +336,13 @@ class TestOutputChanges:
                                        ("output", "modified", "sub-001.html")}
         assert "  rest_post  001  session 01: input modified 1, output modified 1" in summary_lines(report)
 
+    def test_output_files_are_stat_ed_by_the_prefetch(self, study, out, no_stat_after_prefetch):
+        self._run(study, out)
+        (out / "sub-001" / "result.nii.gz").unlink()
+        (out / "sub-001" / "extra.tsv").write_text("x")
+        assert self._roles(check_changes(str(study.db))) == {
+            ("output", "missing", "result.nii.gz"), ("output", "added", "extra.tsv")}
+
     def test_job_with_only_an_output_record_is_checked(self, study, out):
         self._run(study, out, with_inputs=False)
         (out / "sub-001.html").unlink()
@@ -328,6 +361,14 @@ class TestChangedInputCounts:
         study.t1.write_bytes(b"re-converted")
         (study.bids / "dataset_description.json").write_text('{"Name": "x"}')
         assert changed_input_counts(str(study.db), "rest_preprocess", "01") == {"001": 2, "002": 1}
+
+    def test_every_input_compared_was_stat_ed_by_the_prefetch(self, study, no_stat_after_prefetch):
+        _run(study, "001")
+        _run(study, "002")
+        _merge(study)
+        study.t1.write_bytes(b"re-converted")
+        (study.bids / "sub-002" / "anat" / "sub-002_T1w.nii.gz").unlink()
+        assert changed_input_counts(str(study.db), "rest_preprocess", "01") == {"001": 1, "002": 1}
 
     def test_added_files_are_left_out(self, study):
         _run(study)
