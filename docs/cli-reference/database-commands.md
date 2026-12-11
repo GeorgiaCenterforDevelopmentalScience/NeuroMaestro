@@ -97,7 +97,7 @@ neuromaestro merge-logs /data/work \
 | `work_dir` | The `run` `--work` directory, without the project name (positional, required) |
 | `--db-path` | Database path. Defaults to `{work_dir}/database/pipeline_jobs.db`. Pass it when your project config sets a different `database.db_path` |
 
-JSONL logs are stored next to the database, in `{db_dir}/json/{task_name}/` and `{db_dir}/json/_pipeline/` (with the default config, `/data/work/database/json/`). After merging, processed JSON files are archived.
+JSONL logs are stored next to the database, in `{db_dir}/json/{task_name}/` and `{db_dir}/json/_pipeline/` (with the default config, `/data/work/database/json/`). After merging, processed JSON files are archived. The logs of each task folder go into the database with one commit, together with their file names, and are moved only after it. So `merge-logs` can be interrupted and run again: a log already in the database is only moved, never inserted twice.
 
 Only logs containing both a start and an end event are merged. A job killed before the wrapper could write its end event (SIGKILL, an out-of-memory kill, or a node failure) leaves an incomplete log, which stays in place and is reported at the end of the run:
 
@@ -325,6 +325,10 @@ One row per `sbatch` call. Stores the full wrapper script content split into sec
 ### `job_file_sets` and `job_files`: input and output fingerprints
 
 One `job_file_sets` row per job and role (`input` or `output`) that the job recorded (see [Input fingerprints](../configuration/project-config.md#input-fingerprint) and [Output fingerprints](../configuration/output-checks.md#output-fingerprints)), linked to its `job_status` row by `job_status_id`, and one `job_files` row per file with its size, modification time, change time, inode and, for files under 1 MB, SHA-256. A database created before input fingerprints gains both tables the next time `merge-logs` runs. Schema documented in [Logging System & Resume](../internals/logging-resume.md#sqlite-tables).
+
+### `merged_logs`: logs already in the database
+
+One row per merged log, named by its task folder and file name, written in the same commit as the log's rows by `merge-logs` and `force-rebuild`. A log whose move to `archived/` was interrupted is therefore not inserted again, and neither is a log still in `json/` when `merge-logs` runs on a database that `force-rebuild` wrote. A database created before this table gains it the next time `merge-logs` runs.
 
 ### Example Queries
 

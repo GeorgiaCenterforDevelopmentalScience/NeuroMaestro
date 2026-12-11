@@ -21,6 +21,7 @@
 - Configs need less writing: the subject prefix, scripts folder and database location have defaults, and the shipped HPC profiles share their common settings.
 - Each job log lists the job's folders and settings before the task script starts, so the bundled scripts no longer print them themselves.
 - `check-outputs` and `--resume` check large cohorts much faster.
+- `merge-logs` and `force-rebuild` run faster on cluster file systems, and an interrupted `merge-logs` can be run again without inserting any log twice.
 - A post step submitted on its own reads its prep step's results, and `run` stops before submitting anything if they are missing.
 - `neuromaestro init` also copies the scripts of the published ds027 example, and its config finds them without edits.
 - Running `neuromaestro init` again keeps and lists the existing files that differ from the bundled ones, unless `--force` is given.

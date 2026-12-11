@@ -148,6 +148,9 @@ def ensure_table_exists(conn, table_name: str):
                 error TEXT
             )
         ''')
+    elif table_name == "merged_logs":
+        # <task folder>/<file name> of each log whose rows are in this database
+        c.execute("CREATE TABLE IF NOT EXISTS merged_logs (name TEXT PRIMARY KEY)")
 
     conn.commit()
 
@@ -167,7 +170,7 @@ def get_db_connection(db_path: str):
     conn = sqlite3.connect(db_path)
 
     for table in ["job_status", "pipeline_executions", "command_outputs", "wrapper_scripts",
-                  "job_file_sets", "job_files"]:
+                  "job_file_sets", "job_files", "merged_logs"]:
         ensure_table_exists(conn, table)
     ensure_indexes(conn)
 

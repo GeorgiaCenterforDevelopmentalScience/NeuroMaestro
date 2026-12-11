@@ -459,6 +459,29 @@ class TestRebuildDb:
         assert new_db_path != mock_db
         assert "pipeline_jobs_rebuild_" in os.path.basename(new_db_path)
 
+    def test_merging_into_a_rebuilt_database_skips_the_logs_it_holds(self, temp_workspace, mock_db):
+        json_dir = temp_workspace['json_dir']
+        create_mock_json_log(json_dir, "sub001", "task1", "11111")
+
+        new_db_path, _ = rebuild_db(temp_workspace['work_dir'], mock_db)
+        assert merge_json_to_db(json_dir, new_db_path) == 0
+
+        conn = sqlite3.connect(new_db_path)
+        rows = conn.execute("SELECT COUNT(*) FROM job_status").fetchone()[0]
+        conn.close()
+        assert rows == 1
+        assert (Path(json_dir) / "task1" / "archived" / "sub001_task1_11111.jsonl").exists()
+
+    def test_archived_logs_of_two_tasks_with_one_file_name_are_both_rebuilt(self, temp_workspace, mock_db):
+        json_dir = temp_workspace['json_dir']
+        for task, job_id in (("task1", "11111"), ("task2", "22222")):
+            log = Path(create_mock_json_log(json_dir, "sub001", task, job_id))
+            (log.parent / "archived").mkdir()
+            log.rename(log.parent / "archived" / "unknown_1700000000.jsonl")
+
+        _, count = rebuild_db(temp_workspace['work_dir'], mock_db)
+        assert count == 2
+
     def test_rebuild_does_not_move_archived_files(self, temp_workspace, mock_db):
         """Files already in archived/ remain there after a rebuild."""
         json_dir = temp_workspace['json_dir']
@@ -774,27 +797,28 @@ class TestJobStatusRowTargeting:
         conn.close()
         assert running == 0
 
-    def test_failed_update_rolls_back_the_insert(self, temp_workspace, mock_db):
-        """A mid-file failure must not leave an uncommitted INSERT that the
-        next file's commit() would sweep in.
+    def test_failed_update_rolls_back_only_its_own_log(self, temp_workspace, mock_db):
+        """A mid-file failure must not leave its INSERT behind in the folder's
+        commit, nor take the folder's other logs with it.
 
         sqlite3.Connection.execute is read-only, so the failure is injected
         through a proxy rather than patch.object.
         """
         json_dir = temp_workspace['json_dir']
         create_mock_json_log(json_dir, "sub001", "task1", "12345")
+        create_mock_json_log(json_dir, "sub002", "task1", "12346")
 
         from neuromaestro.pipeline.utils import merge_logs_create_db as mod
+        from neuromaestro.pipeline.utils.job_db import get_db_connection
 
-        class FlakyConn:
+        class FailsOnce:
             def __init__(self, conn, fail_prefix):
                 self._conn = conn
                 self._fail_prefix = fail_prefix
                 self.failures = 0
-                self.rolled_back = False
 
             def execute(self, sql, *args):
-                if sql.strip().upper().startswith(self._fail_prefix):
+                if not self.failures and sql.strip().upper().startswith(self._fail_prefix):
                     self.failures += 1
                     raise sqlite3.OperationalError("boom")
                 return self._conn.execute(sql, *args)
@@ -802,21 +826,15 @@ class TestJobStatusRowTargeting:
             def commit(self):
                 return self._conn.commit()
 
-            def rollback(self):
-                self.rolled_back = True
-                return self._conn.rollback()
+        conn = get_db_connection(mock_db)
+        flaky = FailsOnce(conn, "UPDATE JOB_STATUS")
+        count = mod._merge_jobs(Path(json_dir) / "task1", flaky, archive=False)
 
-        conn = sqlite3.connect(mock_db)
-        flaky = FlakyConn(conn, "UPDATE JOB_STATUS")
-        mod._merge_jobs(Path(json_dir) / "task1", flaky, archive=False)
-
-        assert flaky.failures == 1
-        assert flaky.rolled_back
-        leftover = conn.execute(
-            "SELECT COUNT(*) FROM job_status WHERE job_id='12345'"
-        ).fetchone()[0]
+        assert (flaky.failures, count) == (1, 1)
+        statuses = conn.execute("SELECT status FROM job_status").fetchall()
+        merged = conn.execute("SELECT COUNT(*) FROM merged_logs").fetchone()[0]
         conn.close()
-        assert leftover == 0
+        assert (statuses, merged) == ([("SUCCESS",)], 1)
 
     def test_file_not_archived_when_merge_fails(self, temp_workspace, mock_db):
         json_dir = temp_workspace['json_dir']
@@ -836,10 +854,8 @@ class TestJobStatusRowTargeting:
             def commit(self):
                 return self._conn.commit()
 
-            def rollback(self):
-                return self._conn.rollback()
-
-        conn = sqlite3.connect(mock_db)
+        from neuromaestro.pipeline.utils.job_db import get_db_connection
+        conn = get_db_connection(mock_db)
         count = mod._merge_jobs(Path(json_dir) / "task1", FailingConn(conn), archive=True)
         conn.close()
 
@@ -952,8 +968,8 @@ class TestPipelineScanIsScopedToExecutionLogs:
 
 
 class TestArchiveFailureIsVisible:
-    """A merged log that cannot be moved aside gets merged again next run, and
-    the message used to be indistinguishable from a parse error.
+    """A merged log that cannot be moved aside stays in json/, and the message
+    used to be indistinguishable from a parse error.
     """
 
     def _merge_with_broken_move(self, json_dir, db_path):
@@ -961,14 +977,27 @@ class TestArchiveFailureIsVisible:
         with patch.object(mod.shutil, "move", side_effect=OSError("read-only")):
             return merge_json_to_db(json_dir, db_path)
 
-    def test_message_points_at_force_rebuild(self, temp_workspace, mock_db, capsys):
+    def test_message_says_the_next_merge_moves_it(self, temp_workspace, mock_db, capsys):
         json_dir = temp_workspace['json_dir']
         create_mock_json_log(json_dir, "sub001", "task1", "12345")
         self._merge_with_broken_move(json_dir, mock_db)
 
         out = capsys.readouterr().out
         assert "could not archive" in out
-        assert "force-rebuild" in out
+        assert "moves it without inserting its rows again" in out
+
+    def test_the_next_merge_moves_it_without_inserting_it_again(self, temp_workspace, mock_db):
+        json_dir = temp_workspace['json_dir']
+        create_mock_json_log(json_dir, "sub001", "task1", "12345")
+        self._merge_with_broken_move(json_dir, mock_db)
+
+        assert merge_json_to_db(json_dir, mock_db) == 0
+        conn = sqlite3.connect(mock_db)
+        rows = conn.execute("SELECT COUNT(*) FROM job_status").fetchone()[0]
+        conn.close()
+        assert rows == 1
+        assert list((Path(json_dir) / "task1").glob("*.jsonl")) == []
+        assert (Path(json_dir) / "task1" / "archived" / "sub001_task1_12345.jsonl").exists()
 
     def test_rows_are_still_committed(self, temp_workspace, mock_db):
         json_dir = temp_workspace['json_dir']
@@ -984,6 +1013,43 @@ class TestArchiveFailureIsVisible:
         json_dir = temp_workspace['json_dir']
         create_mock_json_log(json_dir, "sub001", "task1", "12345")
         assert self._merge_with_broken_move(json_dir, mock_db) == 1
+
+
+class TestOneCommitPerFolder:
+    """A folder's logs go in with one commit, which a network filesystem makes far cheaper than one per log."""
+
+    def test_no_log_of_a_folder_is_committed_before_the_last_one_is_read(self, temp_workspace, mock_db):
+        json_dir = temp_workspace['json_dir']
+        for i in range(3):
+            create_mock_json_log(json_dir, f"sub00{i}", "task1", f"1234{i}")
+
+        from neuromaestro.pipeline.utils import merge_logs_create_db as mod
+        from neuromaestro.pipeline.utils.job_db import get_db_connection
+
+        class Watcher:
+            """Counts the committed job rows, as another reader sees them, before each insert."""
+
+            def __init__(self, conn):
+                self._conn = conn
+                self.seen = []
+
+            def execute(self, sql, *args):
+                if sql.strip().upper().startswith("INSERT INTO JOB_STATUS"):
+                    with closing(sqlite3.connect(mock_db)) as other:
+                        self.seen.append(other.execute("SELECT COUNT(*) FROM job_status").fetchone()[0])
+                return self._conn.execute(sql, *args)
+
+            def commit(self):
+                return self._conn.commit()
+
+        conn = get_db_connection(mock_db)
+        watcher = Watcher(conn)
+        assert mod._merge_jobs(Path(json_dir) / "task1", watcher, archive=False) == 3
+        conn.close()
+
+        assert watcher.seen == [0, 0, 0]
+        with closing(sqlite3.connect(mock_db)) as other:
+            assert other.execute("SELECT COUNT(*) FROM job_status").fetchone()[0] == 3
 
 
 # ---------------------------------------------------------------------------

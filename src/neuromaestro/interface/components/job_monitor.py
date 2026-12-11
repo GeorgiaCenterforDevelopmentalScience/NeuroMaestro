@@ -70,7 +70,7 @@ def create_job_monitor_layout():
                                 html.Small([
                                     "Re-processes raw JSONL event logs and fills missing records. "
                                     "Use after a cluster crash or if the database looks incomplete. "
-                                    "Processes files one at a time (each committed then archived), so it is safe to re-run: it resumes where it left off. "
+                                    "Commits each task folder at once together with the names of its logs, then archives them, so it is safe to re-run: no log is inserted twice. "
                                     "This button is capped at 10 minutes; for a large backlog run ",
                                     html.Code("neuromaestro merge-logs <work_dir>"),
                                     " in a terminal instead (no time limit).",

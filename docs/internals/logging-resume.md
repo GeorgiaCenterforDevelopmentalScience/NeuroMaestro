@@ -168,6 +168,11 @@ CREATE TABLE job_files (
     sha256         TEXT,       -- files under 1 MB only
     error          TEXT
 );
+
+-- One row per log whose rows are in this database
+CREATE TABLE merged_logs (
+    name           TEXT PRIMARY KEY  -- <task folder>/<file name>, the same in archived/
+);
 ```
 
 ### JSONL vs SQLite
@@ -200,7 +205,7 @@ trap 'cleanup_on_signal SIGHUP 129'  SIGHUP
 
 ### Three merge functions
 
-`merge_json_to_db()` walks `database/json/` and dispatches by directory name:
+`merge_json_to_db()` walks `database/json/` and dispatches by directory name. All three functions below go through `_merge_logs()`, which inserts a folder's logs in one transaction. Each log runs inside a savepoint, so a log that fails rolls back only its own rows, and its `<task folder>/<file name>` goes into `merged_logs` in the same transaction. The folder's merged logs are moved to `archived/` after the commit. A log already listed in `merged_logs`, committed by a merge that stopped before moving it, is moved without being inserted again. One commit per folder rather than per log matters on a network filesystem, where every commit creates and deletes a journal file and waits for two syncs.
 
 **`_merge_pipeline(task_dir, conn)`**
 Handles `_pipeline/execution_*.jsonl` files. Each file may contain two events: a `pipeline_start` record and a `pipeline_update` record appended later. The function reads all lines, keys them by `event` name, then inserts one row into `pipeline_executions` combining fields from both. Files are moved to `_pipeline/archived/` after processing.

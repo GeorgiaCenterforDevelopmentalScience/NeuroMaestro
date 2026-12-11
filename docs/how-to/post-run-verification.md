@@ -132,10 +132,10 @@ neuromaestro merge-logs /data/work
 
 This scans the `json/` directory next to the database (`/data/work/database/json/` with the default config) for unprocessed JSONL files, inserts them into `pipeline_jobs.db`, and moves processed files to `archived/` subdirectories.
 
-Each file is processed independently (committed to the database and then moved to `archived/`), so `merge-logs` is safe to interrupt and re-run: it resumes with whatever is still in `json/` and never re-inserts an archived file.
+The logs of each task folder are committed to the database at once, together with their file names, and only then moved to `archived/`. So `merge-logs` is safe to interrupt and re-run: it resumes with whatever is still in `json/`, and a log committed before the interruption but not yet moved is only moved, never inserted twice.
 
 :::{note}
-The GUI **Sync Database from JSONL Logs** button runs this same command but is capped at 10 minutes, after which it reports a timeout and stops. Because the merge is resume-safe, a killed run loses no progress, but for a large backlog, run `merge-logs` directly in a terminal (no time limit) rather than clicking the button repeatedly.
+The GUI **Sync Database from JSONL Logs** button runs this same command but is capped at 10 minutes, after which it reports a timeout and stops. A killed run keeps the task folders it had committed and repeats only the one it was in, but for a large backlog, run `merge-logs` directly in a terminal (no time limit) rather than clicking the button repeatedly.
 :::
 
 :::{note}
