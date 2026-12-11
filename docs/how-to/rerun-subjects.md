@@ -102,4 +102,4 @@ neuromaestro run --subjects subjects_failed.txt \
   --intermed volume --dry-run
 ```
 
-This prints the DAG execution plan and a summary, and writes the wrapper scripts to `{--work}/{project}/log/wrapper/` without queuing anything. Each wrapper records its full submission command, including the `--array=` range, in a `# Submission Command:` comment. `--resume` does not filter subjects during a dry-run, so the plan always covers every subject you pass.
+This prints the DAG execution plan and a summary, and writes the wrapper scripts to `{--work}/{project}/log/wrapper/` without queuing anything. Each wrapper records its full submission command, including the `--array=` range, in a `# Submission Command:` comment. With `--resume`, the dry run skips the subjects a real run would skip and prints the same `[resume]` lines, so the plan covers only the subjects that would be submitted.

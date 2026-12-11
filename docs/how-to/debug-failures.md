@@ -214,7 +214,7 @@ The node-local disk filled up. On shared nodes `/tmp` is shared with other users
 **`--resume` does not skip any subjects**
 - Check that `{project}_checks.yaml` exists in `<config-dir>/results_check/`
 - Tasks with no entry in the checks file are always submitted in full (warning is printed)
-- `--resume` does not filter subjects during `--dry-run`, so a dry-run always lists every subject
+- Add `--dry-run` to see which subjects `--resume` skips and which it would submit, without submitting anything
 - `--resume` resolves `{work_dir}` in the checks file to `--output` with the project name appended. Run `check-outputs` with that path as `--work` to see what `--resume` sees
 
 **`check-outputs` reports unexpected failures**
