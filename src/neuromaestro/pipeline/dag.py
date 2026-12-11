@@ -198,6 +198,7 @@ class DAGExecutor:
             typer.echo(f"  {task_name} <- {dep_str}")
         typer.echo("")
 
+        complete_tasks: List[str] = []
         # Execute all tasks
         for task_name in execution_order:
             node = self.nodes[task_name]
@@ -212,6 +213,7 @@ class DAGExecutor:
                 if subjects is None:
                     all_job_ids[task_name] = []
                     node.completed = True
+                    complete_tasks.append(task_name)
                     continue
             subjects_str = ','.join(subjects)
 
@@ -242,7 +244,9 @@ class DAGExecutor:
             all_job_ids[task_name] = job_ids or []
             node.job_ids = job_ids or []
             node.completed = True
-        
+
+        if complete_tasks:
+            typer.echo(f"[resume] Complete, skipped: {', '.join(complete_tasks)}")
         return all_job_ids, context
 
     def _resume_subjects(self, task_name: str, all_subjects: List[str], checker: OutputChecker,
@@ -254,7 +258,6 @@ class DAGExecutor:
             # Group task: single job, all-or-nothing on the group result
             rows = checker.check_group(task_name)
             if rows and all(r["status"] == "PASS" for r in rows):
-                typer.echo(f"[resume] {task_name}: group result complete, skipping task.")
                 if upstream:
                     typer.echo(f"[resume] {task_name}: an upstream task submits {len(upstream)} subject(s) in this "
                                f"run: {', '.join(sorted(upstream))}. To update the group result with them, run "
@@ -266,8 +269,10 @@ class DAGExecutor:
 
         pending = checker.get_pending_subjects(task_name, all_subjects)
         skipped = sorted(set(all_subjects) - set(pending))
-        if skipped:
-            typer.echo(f"[resume] {task_name}: skipping {len(skipped)} completed subject(s): {', '.join(skipped)}")
+        # the complete subjects are left unnamed, at hundreds they bury the few that run
+        if skipped and pending:
+            typer.echo(f"[resume] {task_name}: {len(pending)} of {len(all_subjects)} subject(s) incomplete: "
+                       f"{', '.join(pending)}")
         rebuilt = [s for s in skipped if s in upstream]
         if rebuilt:
             typer.echo(f"[resume] {task_name}: an upstream task reruns {len(rebuilt)} of the skipped subject(s): "
@@ -276,7 +281,6 @@ class DAGExecutor:
                        f"{MOVE_EARLIER_RESULTS}")
         self._report_changed_inputs(db_path, task_name, session, skipped)
         if not pending:
-            typer.echo(f"[resume] {task_name}: all subjects complete, skipping task.")
             return None
         # a task without a check entry submits everyone for want of checks, which says nothing about its results
         if checker.has_task(task_name):

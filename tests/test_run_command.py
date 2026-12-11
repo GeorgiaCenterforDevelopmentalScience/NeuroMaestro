@@ -167,6 +167,11 @@ class TestWait:
         wait.assert_not_called()
         assert "No jobs to wait for" in result.output.splitlines()
 
+    def test_a_task_resume_skipped_is_not_counted_as_executed(self, study):
+        with patch.object(DAGExecutor, "execute", return_value=({"unzip": [], "recon": ["7001"]}, {})):
+            result = study.invoke(*QUICK)
+        assert "Tasks executed: 1" in result.output.splitlines()
+
 
 # ---------------------------------------------------------------------------
 # --resume

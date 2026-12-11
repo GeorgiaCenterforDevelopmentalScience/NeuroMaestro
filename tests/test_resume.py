@@ -129,7 +129,7 @@ class TestDAGExecutorResume:
 
         assert all_job_ids["rest_preprocess"] == []
         mock_execute.assert_not_called()
-        assert "[resume] rest_preprocess: all subjects complete, skipping task." in capsys.readouterr().out.splitlines()
+        assert "[resume] Complete, skipped: rest_preprocess" in capsys.readouterr().out.splitlines()
 
     def test_resume_partially_complete_task_still_submits(self):
         """At least one pending subject → job is still submitted."""
@@ -191,7 +191,7 @@ class TestDAGExecutorResume:
 
         assert all_job_ids["rest_preprocess"] == []
         mock_execute.assert_not_called()
-        assert "[resume] rest_preprocess: group result complete, skipping task." in capsys.readouterr().out.splitlines()
+        assert "[resume] Complete, skipped: rest_preprocess" in capsys.readouterr().out.splitlines()
 
     def test_resume_group_task_resubmits_all_subjects_when_group_fails(self):
         """A failing group result resubmits the task with the full subject list."""
@@ -265,8 +265,9 @@ class TestDAGExecutorResume:
         assert _submitted(mock_execute, "rest_preprocess") == ["002", "003"]
         assert mock_execute.call_args.kwargs["dry_run"] is True
         out = capsys.readouterr().out.splitlines()
-        assert "[resume] recon: all subjects complete, skipping task." in out
-        assert "[resume] rest_preprocess: skipping 1 completed subject(s): 001" in out
+        assert [line for line in out if line.startswith("[resume]")] == [
+            "[resume] rest_preprocess: 2 of 3 subject(s) incomplete: 002, 003",
+            "[resume] Complete, skipped: recon"]
 
 
 def _submitted(mock_execute, task):
@@ -304,7 +305,7 @@ class TestResumeNamesWhatUpstreamReruns:
             completed_map={"rest_preprocess": ["001", "003"], "rest_post": self.SUBJECTS})
         assert _submitted_tasks(mock_execute) == ["rest_preprocess"]
         assert all_job_ids["rest_post"] == []
-        assert "[resume] rest_post: skipping 3 completed subject(s): 001, 002, 003" in lines
+        assert "[resume] Complete, skipped: rest_post" in lines
         assert _named_by_upstream("rest_post", ["002"]) in lines
 
     def test_downstream_submits_only_its_own_pending_subjects(self, capsys):
@@ -349,7 +350,7 @@ class TestResumeNamesWhatUpstreamReruns:
             capsys, requested_tasks=["rest_preprocess", "rest_post"],
             completed_map={"rest_preprocess": ["001", "003"]}, group_tasks={"rest_post"})
         assert _submitted_tasks(mock_execute) == ["rest_preprocess"]
-        assert "[resume] rest_post: group result complete, skipping task." in lines
+        assert "[resume] Complete, skipped: rest_post" in lines
         assert ("[resume] rest_post: an upstream task submits 1 subject(s) in this run: 002. To update the group "
                 f"result with them, run this task without --resume once those jobs finish. {_MOVE_FIRST}") in lines
 
@@ -576,9 +577,11 @@ class TestCheckerSettingsAndMessages:
         checker_cls, _ = self._execute(checks=None)
         checker_cls.assert_not_called()
 
-    def test_skipped_subjects_are_named(self, capsys):
+    def test_only_the_incomplete_subjects_are_named(self, capsys):
         self._execute(completed=("001",))
-        assert "[resume] rest_preprocess: skipping 1 completed subject(s): 001" in capsys.readouterr().out.splitlines()
+        lines = capsys.readouterr().out.splitlines()
+        assert [line for line in lines if line.startswith("[resume]")] == [
+            "[resume] rest_preprocess: 1 of 2 subject(s) incomplete: 002"]
 
     def test_nothing_is_reported_when_nothing_was_skipped(self, capsys):
         self._execute()

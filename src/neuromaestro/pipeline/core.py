@@ -221,7 +221,7 @@ def _report_unmerged_job_logs(db_path: str, tasks: List[str], merge_work_dir: st
 def _print_summary(all_job_ids: dict, dry_run: bool) -> int:
     typer.echo(f"\n=== Summary ===")
     total_jobs = sum(len(job_list) for job_list in all_job_ids.values())
-    typer.echo(f"Tasks executed: {len(all_job_ids)}")
+    typer.echo(f"Tasks executed: {sum(1 for job_list in all_job_ids.values() if job_list)}")
     if dry_run:
         typer.echo(f"Dry run: {total_jobs} job(s) prepared, nothing submitted")
         return total_jobs
