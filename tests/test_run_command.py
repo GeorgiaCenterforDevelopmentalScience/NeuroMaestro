@@ -211,7 +211,7 @@ class TestResume:
         assert not (json_dir / "_pipeline" / "archived").exists()
         assert [r["event"] for r in study.records()] == ["pipeline_start", "pipeline_update"] * 2
 
-    @pytest.mark.parametrize("checks, extra, named", [(True, (), True), (True, ("--dry-run",), False),
+    @pytest.mark.parametrize("checks, extra, named", [(True, (), True), (True, ("--dry-run",), True),
                                                       (False, (), False)])
     def test_unmerged_job_logs_of_the_run_s_tasks_are_counted(self, study, checks, extra, named):
         if checks:

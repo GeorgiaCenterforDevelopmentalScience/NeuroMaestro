@@ -336,7 +336,7 @@ def run(
         db_path = _database_path(project_config, original_work_dir)
 
         checks_config_path = _resume_checks_config(project) if resume else None
-        if checks_config_path and not dry_run:
+        if checks_config_path:
             _report_unmerged_job_logs(db_path, requested_tasks, original_work_dir or work_dir)
 
         # Log execution start

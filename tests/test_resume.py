@@ -43,7 +43,7 @@ class TestDAGExecutorResume:
     def _run_execute(self, requested_tasks, completed_map,
                      checks_config_path="fake_checks.yaml",
                      group_tasks=(), group_passes=True, group_rows=None,
-                     unchecked=(), group_fails=(), db_path=None):
+                     unchecked=(), group_fails=(), db_path=None, dry_run=False):
         executor = make_executor()
 
         mock_execute = MagicMock(side_effect=lambda node, **kwargs: [f"job_{node.name}"])
@@ -76,7 +76,7 @@ class TestDAGExecutorResume:
                 output_dir="/output",
                 work_dir="/work",
                 container_dir="/containers",
-                dry_run=False,
+                dry_run=dry_run,
                 context={"subjects": self.SUBJECTS},
                 option_env={"session": "01"},
                 project_config=MOCK_PROJECT_CONFIG,
@@ -252,33 +252,21 @@ class TestDAGExecutorResume:
 
         mock_cls.assert_not_called()
 
-    def test_dry_run_skips_resume_filtering(self):
-        """dry_run=True + resume=True: resume filtering is bypassed."""
-        executor = make_executor()
-        mock_execute = MagicMock(return_value=["dry_run_job"])
-        mock_checker = MagicMock()
-        mock_checker.warn_missing_configs.return_value = []
-        mock_checker.is_group.return_value = False
+    def test_dry_run_prepares_only_what_a_real_run_would_submit(self, capsys):
+        """dry_run=True + resume=True previews resume: same skips and lines, nothing submitted."""
+        _, all_job_ids, mock_execute, _ = self._run_execute(
+            requested_tasks=["recon", "rest_preprocess"],
+            completed_map={"recon": self.SUBJECTS, "rest_preprocess": ["001"]},
+            dry_run=True,
+        )
 
-        with patch(CONFIG_PATH, MOCK_CONFIG), \
-             patch.object(executor, "_execute_single_task", mock_execute), \
-             patch("neuromaestro.pipeline.dag.OutputChecker", return_value=mock_checker):
-            executor.execute(
-                requested_tasks=["rest_preprocess"],
-                input_dir="/in", output_dir="/out", work_dir="/work",
-                container_dir="/c", dry_run=True,
-                context={"subjects": self.SUBJECTS},
-                option_env={"session": "01"},
-                project_config=MOCK_PROJECT_CONFIG,
-                resume=True,
-                checks_config_path="fake.yaml",
-            )
-
-        mock_checker.get_pending_subjects.assert_not_called()
-        mock_checker.check_group.assert_not_called()
-        mock_execute.assert_called_once()
-        _, kwargs = mock_execute.call_args
-        assert set(kwargs["subjects"].split(",")) == set(self.SUBJECTS)
+        assert all_job_ids["recon"] == []
+        assert _submitted_tasks(mock_execute) == ["rest_preprocess"]
+        assert _submitted(mock_execute, "rest_preprocess") == ["002", "003"]
+        assert mock_execute.call_args.kwargs["dry_run"] is True
+        out = capsys.readouterr().out.splitlines()
+        assert "[resume] recon: all subjects complete, skipping task." in out
+        assert "[resume] rest_preprocess: skipping 1 completed subject(s): 001" in out
 
 
 def _submitted(mock_execute, task):
@@ -408,6 +396,14 @@ class TestResumeNamesChangedInputs:
         assert ("[resume] rest_preprocess: inputs changed since the last successful run of 1 skipped subject(s): "
                 f"003. To rerun them, pass them to --subjects without --resume. {_MOVE_FIRST} "
                 "check-changes lists the files.") in capsys.readouterr().out.splitlines()
+
+    def test_a_dry_run_names_them_too(self, db, capsys):
+        mock_execute, lookup = self._run(db, {"003": 2}, requested_tasks=["rest_preprocess"],
+                                         completed_map={"rest_preprocess": ["001", "003"]}, dry_run=True)
+        lookup.assert_called_once_with(db, "rest_preprocess", "01", ["001", "003"])
+        assert _submitted(mock_execute, "rest_preprocess") == ["002"]
+        assert any(line.startswith("[resume] rest_preprocess: inputs changed since the last successful run of 1 "
+                                   "skipped subject(s): 003.") for line in capsys.readouterr().out.splitlines())
 
     def test_a_task_skipped_whole_is_looked_up_too(self, db, capsys):
         mock_execute, lookup = self._run(db, {"002": 5, "001": 1}, requested_tasks=["rest_preprocess"],

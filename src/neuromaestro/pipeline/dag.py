@@ -207,7 +207,7 @@ class DAGExecutor:
                     wait_jobs.extend(all_job_ids[dep_name])
             
             subjects = context.get('subjects', [])
-            if checker and not dry_run:
+            if checker:
                 subjects = self._resume_subjects(task_name, subjects, checker, rerun_subjects, db_path, session)
                 if subjects is None:
                     all_job_ids[task_name] = []
