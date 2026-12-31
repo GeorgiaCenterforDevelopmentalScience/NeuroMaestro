@@ -186,7 +186,7 @@ CREATE TABLE merged_logs (
 
 ### Signal handling
 
-The wrapper registers signal traps for `SIGTERM`, `SIGINT`, and `SIGHUP`. If SLURM stops a job with a catchable signal (time limit, `scancel`), the trap fires and logs a `CANCELLED` status before exit. A job killed outright (SIGKILL, out-of-memory kill, node failure) cannot run the trap: its log keeps only the `start` event, and `merge-logs` skips it and reports it as incomplete.
+The wrapper registers signal traps for `SIGTERM`, `SIGINT`, and `SIGHUP`. If SLURM stops a job with a catchable signal (time limit, `scancel`), the trap fires and logs a `CANCELLED` status before exit. The task script runs in the background while the wrapper waits for it, because bash runs a trap only after a foreground command has ended, and SLURM kills the job soon after the signal (`KillWait`, 30 s by default). A job killed outright (SIGKILL, out-of-memory kill, node failure) cannot run the trap: its log keeps only the `start` event, and `merge-logs` skips it and reports it as incomplete.
 
 ```bash
 # In wrapper_functions.sh
