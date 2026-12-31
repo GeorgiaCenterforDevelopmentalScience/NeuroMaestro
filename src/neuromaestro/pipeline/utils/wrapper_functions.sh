@@ -332,12 +332,13 @@ execute_script_with_logging() {
     # a redirect, unlike a pipe into tee, keeps the function in this shell so its export reaches the script
     stage_container >> "$LOG_PATH" 2>&1
 
-    # Execute the script
+    # in the background: bash holds back the signal handlers until a foreground command has ended
     if [[ "$script_path" == *.py ]]; then
-        python "$script_path" "$subject" >> "$LOG_PATH" 2>&1
+        python "$script_path" "$subject" >> "$LOG_PATH" 2>&1 &
     else
-        bash "$script_path" "$subject" >> "$LOG_PATH" 2>&1
+        bash "$script_path" "$subject" >> "$LOG_PATH" 2>&1 &
     fi
+    wait $!
     script_status=$?
     
     local bash_end_time=$(date +%s)

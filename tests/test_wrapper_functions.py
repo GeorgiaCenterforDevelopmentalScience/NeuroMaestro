@@ -7,15 +7,18 @@ Only the units that can run without a scheduler are covered:
   - warn_if_failed (logging failures were masked by the tee pipeline)
   - resolve_scheduler_ids (array index and job id under SLURM, PBS Pro and Torque)
   - execute_script_with_logging (exit code and end status of the task script)
+  - cleanup_on_signal (a job cancelled while its task script runs)
   - create_env_file (Python isolation after module loads, private file, values sourced verbatim)
   - stage_container (the image path a task sees, and its private node-local copy)
 """
 
 import getpass
 import os
+import signal
 import stat
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -140,6 +143,38 @@ class TestScriptExecution:
         _, log_end = self._run(tmp_path, 7)
         assert (" log_end 001 recon FAILED --error-msg Script failed with exit code 7"
                 " --exit-code 7 ") in log_end
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+class TestSignalWhileTheTaskRuns:
+
+    @pytest.mark.parametrize("name", ["task.sh", "task.py"])
+    def test_cancellation_is_logged_before_the_task_ends(self, tmp_path, name):
+        started, calls = tmp_path / "started", tmp_path / "calls.txt"
+        script = tmp_path / name
+        script.write_text(f'touch "{started}"\nsleep 60\n')
+        body = (
+            f'source "{WRAPPER}"\n'
+            f'python3() {{ printf "%s\\n" "${{*//$\'\\n\'/ }}" >> "{calls}"; }}\n'
+            'python() { bash "$@"; }\n'
+            f'SUBJECT_ID=001 TASK_NAME=recon DB_PATH=jobs.db LOG_PATH="{tmp_path / "job.log"}"\n'
+            f'execute_script_with_logging "{script}" 001 recon\n'
+        )
+        wrapper = subprocess.Popen(["bash", "-c", body], env={"PATH": "/usr/bin:/bin"}, start_new_session=True,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            deadline = time.monotonic() + 20
+            while not started.exists():
+                assert time.monotonic() < deadline, "the task script did not start"
+                time.sleep(0.05)
+            wrapper.send_signal(signal.SIGTERM)
+            assert wrapper.wait(timeout=20) == 143
+        finally:
+            os.killpg(wrapper.pid, signal.SIGKILL)
+            wrapper.wait()
+        log_end = [c for c in calls.read_text().splitlines() if " log_end " in c]
+        assert len(log_end) == 1, log_end
+        assert " log_end 001 recon CANCELLED --exit-code 143 " in log_end[0]
 
 
 class TestJobParameters:
