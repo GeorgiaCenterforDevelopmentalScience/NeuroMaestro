@@ -468,14 +468,17 @@ class TestReportHtml:
     def test_failed_job_rows(self):
         failed = [
             {"subject": "001", "task_name": "recon", "start_time": "2026-01-01T10:20:30.123", "exit_code": 0,
-             "stdout": "partial output"},
-            {"subject": "002", "task_name": "recon", "start_time": None, "exit_code": None, "stdout": "  \n"},
+             "status": "FAILED", "stdout": "partial output"},
+            {"subject": "002", "task_name": "recon", "start_time": None, "exit_code": None,
+             "status": "CANCELLED", "stdout": "  \n"},
         ]
         html = self._minimal_html(failed_jobs=failed)
         log = ('<details><summary style="font-size:11px;color:#888">stdout</summary>'
                '<pre>partial output</pre></details>')
-        assert f'<tr><td>001</td><td class="num">0</td><td>2026-01-01T10:20</td><td>{log}</td></tr>' in html
-        assert '<tr><td>002</td><td class="num">—</td><td></td><td><span style="color:#bbb">—</span></td></tr>' in html
+        assert ('<tr><td>001</td><td>FAILED</td><td class="num">0</td><td>2026-01-01T10:20</td>'
+                f'<td>{log}</td></tr>') in html
+        assert ('<tr><td>002</td><td>CANCELLED</td><td class="num">—</td><td></td>'
+                '<td><span style="color:#bbb">—</span></td></tr>') in html
 
     def test_task_summary_row(self):
         summary = [
