@@ -8,7 +8,7 @@ from typing import Optional
 
 import pandas as pd
 
-from .report_html import render_html
+from .report_html import FAILED_STATUSES, render_html
 from .config_utils import get_all_task_names, is_group_task, load_project_config
 
 
@@ -100,7 +100,7 @@ def get_report_data(db_path: str, project_name: str, session: Optional[str]) -> 
                            OR (job_id IS NULL AND js.job_id IS NULL))
                     ORDER BY execution_time DESC LIMIT 1
                   )
-            WHERE js.status = 'FAILED'
+            WHERE js.status IN {FAILED_STATUSES}
             ORDER BY js.task_name, js.subject
         """
         failed_jobs = _rows(conn, failed_sql, latest_params)
@@ -183,7 +183,7 @@ def compute_task_summary(job_status: list, all_subjects: list, project_config: O
     for task in all_tasks:
         tdf = df[df['task_name'] == task] if not df.empty else df
         n_ok   = int((tdf['status'] == 'SUCCESS').sum())
-        n_fail = int((tdf['status'] == 'FAILED').sum())
+        n_fail = int(tdf['status'].isin(FAILED_STATUSES).sum())
 
         # A group task runs as one job, so its denominator is the job count, not the subject count.
         if is_group_task(task, project_config):

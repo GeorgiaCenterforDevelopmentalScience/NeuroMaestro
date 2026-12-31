@@ -10,6 +10,8 @@ import pandas as pd
 
 from .config_utils import is_group_task
 
+FAILED_STATUSES = ('FAILED', 'CANCELLED')
+
 
 def _e(text) -> str:
     return html_module.escape(str(text) if text is not None else '')
@@ -141,7 +143,7 @@ def _cell(status: str) -> str:
     s = (status or '').upper()
     if s == 'SUCCESS':
         return '<td class="cell-ok">OK</td>'
-    if s == 'FAILED':
+    if s in FAILED_STATUSES:
         return '<td class="cell-fail">FAIL</td>'
     return '<td class="cell-notrun">—</td>'
 
@@ -150,7 +152,7 @@ def _dot(status: str) -> str:
     s = (status or '').upper()
     if s == 'SUCCESS':
         return '<td><span class="dot dot-ok"></span></td>'
-    if s == 'FAILED':
+    if s in FAILED_STATUSES:
         return '<td><span class="dot dot-fail"></span></td>'
     return '<td><span class="dot dot-notrun"></span></td>'
 
@@ -202,7 +204,7 @@ def _section_status_matrix(job_status: list, all_subjects: list, all_tasks: list
         if not is_group_task(task, project_config):
             continue
         st = j.get('status', '')
-        if group_status.get(task) != 'FAILED':
+        if group_status.get(task) not in FAILED_STATUSES:
             group_status[task] = st
 
     header = '<tr><th>Task</th>' + ''.join(f'<th>{_e(s)}</th>' for s in sorted_subjects) + '</tr>'
@@ -242,7 +244,7 @@ def _section_history_table(all_runs: list, all_tasks: list) -> str:
             # worst-first: FAILED beats everything
             if prev == 'FAILED':
                 pass
-            elif st == 'FAILED':
+            elif st in FAILED_STATUSES:
                 tasks_seen[task] = 'FAILED'
             elif st == 'SUCCESS' and prev != 'FAILED':
                 tasks_seen[task] = 'SUCCESS'
@@ -396,6 +398,7 @@ def _section_failed_jobs(failed_jobs: list) -> str:
             rows.append(
                 f'<tr>'
                 f'<td>{_e(j["subject"])}</td>'
+                f'<td>{_e(j.get("status"))}</td>'
                 f'<td class="num">{_e(exit_code) if exit_code is not None else "—"}</td>'
                 f'<td>{_e(ts)}</td>'
                 f'<td>{log_html}</td>'
@@ -404,6 +407,7 @@ def _section_failed_jobs(failed_jobs: list) -> str:
         table = (
             '<table style="table-layout:fixed;width:100%"><thead><tr>'
             '<th style="width:80px">Subject</th>'
+            '<th style="width:90px">Status</th>'
             '<th style="width:48px" class="num">Exit</th>'
             '<th style="width:120px">Started</th>'
             '<th>Stdout</th>'

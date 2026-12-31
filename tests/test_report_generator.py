@@ -24,6 +24,7 @@ from neuromaestro.pipeline.utils.report_generator import (
     generate_report,
     _build_sessions_data,
 )
+from neuromaestro.pipeline.utils.report_html import _section_status_matrix
 
 TASK_ORDER_PATH = "neuromaestro.pipeline.utils.report_generator.get_all_task_names"
 MOCK_TASK_ORDER = ["recon", "volume", "rest_preprocess", "rest_post"]
@@ -475,6 +476,53 @@ class TestFailedJobsAreTheLatestAttempt:
             ("12", "2024-01-02 09:00:00", "FAILED", "out of memory", "2024-02-01 10:00:00"),
         ])
         assert job["stderr"] == "out of memory"
+
+
+class TestCancelledJobsCountAsFailed:
+    """001/recon succeeded and 002/recon was cancelled."""
+
+    @staticmethod
+    def _report(tmp_path):
+        db_path = str(tmp_path / "jobs.db")
+        conn = get_db_connection(db_path)
+        for run, start in ((1, "2024-01-01"), (2, "2024-01-02")):
+            conn.execute("INSERT INTO pipeline_executions "
+                         "(execution_id, project_name, session, status, subjects, execution_time) "
+                         "VALUES (?, 'proj', '01', 'COMPLETED', '001,002', ?)", (run, f"{start} 08:00:00"))
+            for subject, status, code in (("001", "SUCCESS", 0), ("002", "CANCELLED", 143)):
+                conn.execute("INSERT INTO job_status "
+                             "(execution_id, subject, task_name, session, start_time, status, exit_code) "
+                             "VALUES (?, ?, 'recon', '01', ?, ?, ?)", (run, subject, f"{start} 09:00:00", status, code))
+        conn.commit()
+        conn.close()
+        checks, out = tmp_path / "checks.csv", tmp_path / "report.html"
+        checks.write_text("subject,session,task,check_type,pattern,status\n")
+        with patch(TASK_ORDER_PATH, _mock_task_order):
+            data = get_report_data(db_path, "proj", "01")
+            generate_report(db_path, "proj", str(checks), str(out), "01")
+            [summary] = compute_task_summary(data["job_status"], data["all_subjects"])
+        return data, summary, out.read_text(encoding="utf-8")
+
+    def test_summary_counts_add_up(self, tmp_path):
+        _, summary, _ = self._report(tmp_path)
+        assert (summary["ok"], summary["failed"], summary["not_run"], summary["total"]) == (1, 1, 0, 2)
+
+    def test_listed_with_its_own_status(self, tmp_path):
+        data, _, html = self._report(tmp_path)
+        assert [(j["subject"], j["status"]) for j in data["failed_jobs"]] == [("002", "CANCELLED")]
+        assert "<td>002</td><td>CANCELLED</td>" in html
+
+    def test_shown_as_failed_in_the_matrix_and_the_run_history(self, tmp_path):
+        _, _, html = self._report(tmp_path)
+        assert '<td>recon</td><td class="cell-ok">OK</td><td class="cell-fail">FAIL</td>' in html
+        assert html.count('<span class="dot dot-fail"></span>') == 2
+
+    def test_cancelled_group_job_is_not_hidden_by_a_later_row(self):
+        jobs = [{"subject": "001", "task_name": "recon", "status": "CANCELLED"},
+                {"subject": "002", "task_name": "recon", "status": "SUCCESS"}]
+        with patch(TestGroupTaskAccounting.CONFIG_PATH, MOCK_CONFIG):
+            html = _section_status_matrix(jobs, ["001", "002"], ["recon"], {"tasks": {"recon": {"array": False}}})
+        assert html.count('class="cell-fail"') == 2
 
 
 class TestGenerateReport:
