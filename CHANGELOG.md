@@ -38,6 +38,7 @@
 - The ds027 output checks report a group comparison that is missing any of its contrasts, or whose cluster correction did not run.
 - The report lists a group analysis that ended as successful while its output checks failed.
 - A job that is cancelled or reaches its time limit is now recorded as `CANCELLED` in the job database. Before, its record was missing.
+- The report counts cancelled jobs as failed and lists them with the failed jobs.
 
 ---
 ## [1.0.0] – 2026-10-24
