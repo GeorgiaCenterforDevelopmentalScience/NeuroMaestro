@@ -1,4 +1,4 @@
-"""Check that the tag, pyproject.toml and CHANGELOG.md agree, then write the release notes."""
+"""Check that the tag, pyproject.toml, CITATION.cff and CHANGELOG.md agree, then write the release notes."""
 
 import re
 import sys
@@ -27,6 +27,14 @@ def check(tag, today):
     if pyproject != version:
         errors.append(f"pyproject.toml has version {pyproject}, the tag is {tag}.")
 
+    citation = Path("CITATION.cff").read_text(encoding="utf-8")
+    cff_version = re.search(r"^version:\s*\"?([^\s\"]+)", citation, re.M)
+    cff_date = re.search(r"^date-released:\s*\"?([^\s\"]+)", citation, re.M)
+    if not cff_version or cff_version.group(1) != version:
+        errors.append(f"CITATION.cff has version {cff_version and cff_version.group(1)}, the tag is {tag}.")
+    if not cff_date or cff_date.group(1) != today:
+        errors.append(f"CITATION.cff has date-released {cff_date and cff_date.group(1)}, today is {today}.")
+
     sections = changelog_sections(Path("CHANGELOG.md").read_text(encoding="utf-8").splitlines())
     if sections and sections[0][0] == "Unreleased" and sections[0][2]:
         errors.append("CHANGELOG.md has entries under [Unreleased]. Move them into this version.")
@@ -51,7 +59,7 @@ def main():
     if errors:
         sys.exit(1)
     Path(notes_path).write_text(notes + "\n", encoding="utf-8")
-    print(f"{tag} matches pyproject.toml and CHANGELOG.md, dated {today}.")
+    print(f"{tag} matches pyproject.toml, CITATION.cff and CHANGELOG.md, dated {today}.")
 
 
 if __name__ == "__main__":
