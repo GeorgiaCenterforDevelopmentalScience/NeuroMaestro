@@ -4,41 +4,25 @@
 ## [Unreleased]
 
 ### Added
-- Each job records a fingerprint of its input files when it starts, so that files changed afterwards can be found. Files under 1 MB, such as sidecars and event files, are recorded by their content too. A task can be left out, as the DICOM conversion is by default.
-- `merge-logs` keeps these fingerprints in the job database.
-- New `check-changes` command lists input files that changed after the job that read them.
-- Setting `stage_dir` in the project config copies each container image to the compute node before a job runs, which avoids mount timeouts when many jobs start at once.
-- The job database keeps a copy of each task script as it was submitted, so options written in the script are recorded too.
-- Successful jobs also record a fingerprint of their output files, found through the output checks.
-- `check-changes` lists changed output files as well.
-- `check-changes` compares small files by content, so a copy or restore that left them unchanged is not listed.
-- `--resume` names the skipped subjects whose input files changed since their last successful run.
-- `--resume` names the skipped subjects of a later step that an earlier step of the same run reruns.
-- Each run records the NeuroMaestro version that submitted it, and the report shows it. Each job log names the NeuroMaestro and Python versions the job ran with.
+- New `check-changes` command lists input and output files that changed after the job that read or wrote them. `--resume` also names skipped subjects whose input files changed.
+- `stage_dir` in the project config copies container images to the compute node before a job runs, which avoids mount timeouts.
+- Each run records the NeuroMaestro version and a copy of every task script as submitted.
 
 ### Changed
-- Python 3.11 or newer is required, since Python 3.10 is no longer maintained.
-- Configs need less writing: the subject prefix, scripts folder and database location have defaults, and the shipped HPC profiles share their common settings.
-- Each job log lists the job's folders and settings before the task script starts, so the bundled scripts no longer print them themselves.
-- `check-outputs` and `--resume` check large cohorts much faster.
-- `merge-logs` and `force-rebuild` run faster on cluster file systems, and an interrupted `merge-logs` can be run again without inserting any log twice.
-- A post step submitted on its own reads its prep step's results, and `run` stops before submitting anything if they are missing.
-- `neuromaestro init` also copies the scripts of the published ds027 example, and its config finds them without edits.
-- Running `neuromaestro init` again keeps and lists the existing files that differ from the bundled ones, unless `--force` is given.
-- The shipped project configs and the ones `generate-config` writes no longer list folders that none of their scripts read, such as `virtual_envir` and `atlas_dir`.
-- The bundled AFNI task scripts no longer turn off `afni_proc.py`'s check of the stimulus timing files, so a missing or malformed timing file is reported before processing starts.
-- The ds027 group comparisons take their two groups from `participants.tsv` instead of a fixed list, so they work for any set of submitted participants.
-- The summary of a dry run says that nothing was submitted.
-- A dry run with `--resume` shows which subjects would be skipped and prepares jobs only for the rest, as a real run would.
+- Python 3.11 or newer is required.
+- `check-outputs`, `--resume`, `merge-logs` and `force-rebuild` are faster on large cohorts.
+- Configs need less writing: the subject prefix, scripts folder and database location have defaults.
+- `neuromaestro init` also copies the ds027 example scripts, and keeps existing files that differ unless `--force` is given.
+- A dry run with `--resume` shows which subjects would be skipped.
+- A post step submitted on its own reads its prep step's results, and `run` stops if they are missing.
+- The bundled AFNI scripts stop when a stimulus timing file is missing or malformed.
 
 ### Fixed
-- The ICA tasks of the template pipeline now find the anatomy and their preprocessing results. Their preprocessing output moves to `AFNI_derivatives`, next to the other AFNI tasks.
-- `check-outputs` checks the MRIQC group report once per run in every bundled setup, not once per subject.
-- Running a bundled AFNI group analysis again no longer reuses earlier results or resampled subject files, which could keep outdated data in the result. It stops instead and asks to move the earlier results away.
-- The ds027 output checks report a group comparison that is missing any of its contrasts, or whose cluster correction did not run.
+- A job that is cancelled or reaches its time limit is recorded as `CANCELLED`, and the report lists it with the failed jobs.
 - The report lists a group analysis that ended as successful while its output checks failed.
-- A job that is cancelled or reaches its time limit is now recorded as `CANCELLED` in the job database. Before, its record was missing.
-- The report counts cancelled jobs as failed and lists them with the failed jobs.
+- Running a bundled AFNI group analysis again no longer reuses earlier results.
+- The ICA tasks of the template pipeline find their input again. Their preprocessing output moves to `AFNI_derivatives`.
+- `check-outputs` checks the MRIQC group report once per run, not once per subject.
 
 ---
 ## [1.0.0] – 2026-10-24
