@@ -1,7 +1,7 @@
 # Dev Log - [NeuroMaestro]
 
 ---
-## [Unreleased]
+## [1.1.0] – 2027-01-01
 
 ### Added
 - New `check-changes` command lists input and output files that changed after the job that read or wrote them. `--resume` also names skipped subjects whose input files changed.
